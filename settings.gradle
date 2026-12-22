@@ -1,7 +1,17 @@
 rootProject.name = 'simple-render'
 
-// Two cores, one direction of dependency:  ui  ──►  engine  ◄──  plugins
-include 'engine'                // render engine: no JavaFX on its classpath
-include 'ui'                    // JavaFX desktop front-end that hosts the engine
-include 'plugins:obj-plugin'    // model importers, loaded at runtime through PF4J
+// Every module sees only what its own build.gradle lists, so an import in the wrong
+// direction does not compile:
+//
+//   app ──► ui ──► engine ──► render ──► core
+//    └────► plugin-host ──► plugin-api ──► core
+//                 plugins ──────┘
+include 'core'                  // plain data: meshes, materials, textures, lights, particles, scene
+include 'render'                // draws a scene snapshot with OpenGL
+include 'engine'                // owns the render thread; the only rendering API the UI may call
+include 'plugin-api'            // the interface a plugin implements
+include 'plugin-host'           // finds and loads plugins (PF4J)
+include 'ui'                    // JavaFX editor
+include 'app'                   // main(): wires the modules together
+include 'plugins:obj-plugin'    // model importers, loaded at runtime by plugin-host
 include 'plugins:gltf-plugin'

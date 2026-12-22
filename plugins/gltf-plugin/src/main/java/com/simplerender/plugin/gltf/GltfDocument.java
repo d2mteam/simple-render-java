@@ -35,23 +35,29 @@ final class GltfDocument {
     private final JsonObject root;
     private final byte[][] buffers;
     private final Path baseDir;
+    private final String name;
 
-    private GltfDocument(JsonObject root, byte[][] buffers, Path baseDir) {
+    private GltfDocument(JsonObject root, byte[][] buffers, Path file) {
         this.root = root;
         this.buffers = buffers;
-        this.baseDir = baseDir;
+        this.baseDir = file.toAbsolutePath().getParent();
+        this.name = file.getFileName().toString();
+    }
+
+    /** The file name, for messages. */
+    String name() {
+        return name;
     }
 
     static GltfDocument load(Path path) throws IOException {
-        Path baseDir = path.toAbsolutePath().getParent();
         if (path.toString().toLowerCase(Locale.ROOT).endsWith(".glb")) {
-            return loadGlb(Files.readAllBytes(path), baseDir);
+            return loadGlb(Files.readAllBytes(path), path);
         }
         JsonObject root = JsonParser.parseString(Files.readString(path)).getAsJsonObject();
-        return new GltfDocument(root, readBuffers(root, baseDir, null), baseDir);
+        return new GltfDocument(root, readBuffers(root, path.toAbsolutePath().getParent(), null), path);
     }
 
-    private static GltfDocument loadGlb(byte[] bytes, Path baseDir) throws IOException {
+    private static GltfDocument loadGlb(byte[] bytes, Path file) throws IOException {
         ByteBuffer data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         if (data.getInt() != GLB_MAGIC) {
             throw new IllegalArgumentException("Not a GLB file (bad header)");
@@ -73,7 +79,7 @@ final class GltfDocument {
             }
         }
         JsonObject root = JsonParser.parseString(new String(json, StandardCharsets.UTF_8)).getAsJsonObject();
-        return new GltfDocument(root, readBuffers(root, baseDir, embedded), baseDir);
+        return new GltfDocument(root, readBuffers(root, file.toAbsolutePath().getParent(), embedded), file);
     }
 
     /** Buffer 0 of a GLB has no URI: it is the embedded BIN chunk. */

@@ -1,0 +1,156 @@
+package com.simplerender.ui;
+
+import com.simplerender.engine.Engine;
+import com.simplerender.engine.EngineHost;
+import com.simplerender.scene.CameraSnapshot;
+import com.simplerender.scene.InputState;
+import com.simplerender.scene.PostProcessSettings;
+import com.simplerender.ui.edit.Document;
+import com.simplerender.ui.panel.ObjectList;
+import com.simplerender.ui.panel.PropertiesPanel;
+import com.simplerender.ui.viewport.Viewport;
+import com.simplerender.ui.widget.StatusBar;
+import java.nio.ByteBuffer;
+import java.nio.file.Path;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import javafx.application.Platform;
+import javafx.beans.InvalidationListener;
+import javafx.scene.Scene;
+import javafx.scene.control.Alert;
+import javafx.scene.control.SplitPane;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.Region;
+import javafx.stage.Stage;
+
+/**
+ * The editor window: toolbar on top, the viewport in the middle, the object list and the
+ * properties on the right, the status line at the bottom.
+ *
+ * <p>The window and the {@link Engine} only meet through {@link EngineHost} (engine to UI)
+ * and the engine's request methods (UI to engine).
+ */
+public final class EditorWindow {
+    private final Engine engine;
+    private final Document document;
+    private final StatusBar status = new StatusBar();
+    private final Viewport viewport;
+    private final ModelOpener opener;
+    private final ExecutorService background = Executors.newCachedThreadPool(runnable -> {
+        Thread thread = new Thread(runnable, "editor-background");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final Shortcuts shortcuts;
+    private final AddMenu addMenu;
+    private final ExportPng export;
+    private final ObjectList objectList;
+    private final PropertiesPanel properties;
+    private final String initialShader;
+    private PostProcessSettings sentPostProcess;
+
+    public EditorWindow(Engine engine, ModelLoader modelLoader, String initialShader) {
+        this.engine = engine;
+        this.initialShader = initialShader;
+        document = new Document(engine.scene());
+        viewport = new Viewport(document, status);
+        opener = new ModelOpener(modelLoader, document, viewport, status, background);
+        shortcuts = new Shortcuts(document, viewport, status);
+        addMenu = new AddMenu(document);
+        export = new ExportPng(engine, status, background);
+        objectList = new ObjectList(document);
+        properties = new PropertiesPanel(document, background, status);
+        resizeEngineWith(viewport.node());
+    }
+
+    /** Shows the window and starts the engine. {@code modelPath} is loaded first unless it is {@code null}. */
+    public void show(Stage stage, Path modelPath) {
+        Toolbar toolbar = new Toolbar(engine, document, initialShader, addMenu.node(),
+                () -> opener.choose(stage), shortcuts::undo, shortcuts::redo,
+                () -> export.run(stage, (int) viewport.node().getWidth(), (int) viewport.node().getHeight()));
+
+        SplitPane side = new SplitPane(objectList.node(), properties.node());
+        side.setOrientation(javafx.geometry.Orientation.VERTICAL);
+        side.setDividerPositions(0.25);
+        side.setPrefWidth(360);
+        side.setMinWidth(300);
+        SplitPane center = new SplitPane(viewport.node(), side);
+        center.setDividerPositions(0.74);
+        SplitPane.setResizableWithParent(side, false);
+
+        BorderPane root = new BorderPane(center);
+        root.setTop(toolbar.node());
+        root.setBottom(status);
+        Scene scene = new Scene(root, 1440, 820);
+        scene.getStylesheets().add(getClass().getResource("editor.css").toExternalForm());
+        shortcuts.install(scene);
+        // No release event arrives for a key or button that is let go in another window.
+        stage.focusedProperty().addListener((observable, was, focused) -> {
+            if (!focused) {
+                viewport.releaseAll();
+            }
+        });
+        stage.setTitle("Simple Render");
+        stage.setScene(scene);
+        stage.show();
+
+        engine.requestPostProcessSettings(document.postProcess());
+        sentPostProcess = document.postProcess();
+        document.addListener(this::sendPostProcessSettings);
+        engine.start(new EngineHost() {
+            @Override
+            public InputState pollInput() {
+                return viewport.pollInput();
+            }
+
+            @Override
+            public void onFrame(ByteBuffer bgraPixels, int width, int height, CameraSnapshot camera) {
+                viewport.onFrame(bgraPixels, width, height, camera);
+            }
+
+            @Override
+            public void engineStopped(Throwable error) {
+                Platform.runLater(() -> onEngineStopped(error));
+            }
+        });
+
+        viewport.focusView();
+        if (modelPath != null) {
+            opener.open(modelPath);
+        } else {
+            status.show("Ready. Add something from the Add menu, or open a model.");
+        }
+    }
+
+    /** Stops background work. The caller stops the engine. */
+    public void close() {
+        background.shutdownNow();
+    }
+
+    /** The engine only gets the render settings when they changed. */
+    private void sendPostProcessSettings() {
+        if (document.postProcess() != sentPostProcess) {
+            sentPostProcess = document.postProcess();
+            engine.requestPostProcessSettings(sentPostProcess);
+        }
+    }
+
+    /** Keeps the engine's render size equal to the view's size. */
+    private void resizeEngineWith(Region view) {
+        InvalidationListener resize = observable -> engine.requestResize(
+                (int) Math.max(1, Math.round(view.getWidth())),
+                (int) Math.max(1, Math.round(view.getHeight())));
+        view.widthProperty().addListener(resize);
+        view.heightProperty().addListener(resize);
+    }
+
+    /** The render loop ended on its own: either --max-frames was reached or it crashed. */
+    private void onEngineStopped(Throwable error) {
+        if (error != null) {
+            Alert alert = new Alert(Alert.AlertType.ERROR, String.valueOf(error));
+            alert.setHeaderText("The render engine stopped");
+            alert.showAndWait();
+        }
+        Platform.exit();
+    }
+}

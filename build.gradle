@@ -1,5 +1,8 @@
 // Settings shared by every Java module. Each module's own build.gradle lists its dependencies.
 subprojects {
+    group = 'com.simplerender'
+    version = '1.0.0'
+
     repositories {
         mavenCentral()
     }
@@ -12,6 +15,12 @@ subprojects {
             }
         }
 
+        dependencies {
+            testImplementation platform('org.junit:junit-bom:5.10.0')
+            testImplementation 'org.junit.jupiter:junit-jupiter'
+            testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+        }
+
         tasks.withType(Test).configureEach {
             useJUnitPlatform()
         }
@@ -19,7 +28,7 @@ subprojects {
 }
 
 // Plugins run straight from their build/ folders (PF4J development mode). Each one gets its
-// own libraries copied to build/plugin-libs, where the engine's plugin loader finds them.
+// own libraries copied to build/plugin-libs, where the plugin loader finds them.
 // Libraries the application already provides are left out so both sides share them.
 configure(subprojects.findAll { it.path.startsWith(':plugins:') }) {
     plugins.withType(JavaPlugin).configureEach {

@@ -1,0 +1,57 @@
+package com.simplerender.ui;
+
+import com.simplerender.engine.Engine;
+import com.simplerender.ui.edit.Document;
+import java.util.List;
+import javafx.collections.FXCollections;
+import javafx.geometry.Orientation;
+import javafx.scene.Node;
+import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.Separator;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+
+/** The slim bar at the top: open, add, undo and redo, view mode, export. */
+final class Toolbar {
+    private final HBox bar = new HBox(8);
+
+    /** @param addMenu the "Add" button; the actions run when the matching button is pressed */
+    Toolbar(Engine engine, Document document, String initialShader, Node addMenu, Runnable open, Runnable undo,
+            Runnable redo, Runnable export) {
+        bar.getStyleClass().add("toolbar");
+        Button openButton = button("Open model…", open);
+        Button undoButton = button("Undo", undo);
+        Button redoButton = button("Redo", redo);
+        document.addListener(() -> {
+            undoButton.setDisable(document.undoName().isEmpty());
+            redoButton.setDisable(document.redoName().isEmpty());
+        });
+        undoButton.setDisable(true);
+        redoButton.setDisable(true);
+
+        // The scene shader decides how the scene is drawn: lit materials, or a plain debug look.
+        List<String> shaders = engine.sceneShaders();
+        ComboBox<String> viewMode = new ComboBox<>(FXCollections.observableArrayList(shaders));
+        viewMode.setValue(shaders.contains(initialShader) ? initialShader : shaders.get(0));
+        viewMode.valueProperty().addListener((observable, old, name) -> engine.requestShader(name));
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        bar.getChildren().addAll(openButton, addMenu, new Separator(Orientation.VERTICAL), undoButton, redoButton,
+                new Separator(Orientation.VERTICAL), new Label("View mode"), viewMode, spacer,
+                button("Export PNG…", export));
+    }
+
+    Node node() {
+        return bar;
+    }
+
+    private static Button button(String text, Runnable action) {
+        Button button = new Button(text);
+        button.setOnAction(event -> action.run());
+        return button;
+    }
+}

@@ -1,0 +1,69 @@
+/* The look of the whole editor: one dark theme. Modena derives most colours from -fx-base. */
+
+.root {
+    -fx-base: #2b2d30;
+    -fx-background: #1e1f22;
+    -fx-control-inner-background: #26282b;
+    -fx-accent: #3d6fb4;
+    -fx-focus-color: #4f86d1;
+    -fx-faint-focus-color: transparent;
+    -fx-text-base-color: #d5d7da;
+    -fx-font-size: 12px;
+}
+
+.toolbar {
+    -fx-padding: 6 8 6 8;
+    -fx-alignment: center-left;
+    -fx-background-color: #25272a;
+    -fx-border-color: #141516;
+    -fx-border-width: 0 0 1 0;
+}
+
+.status-bar {
+    -fx-padding: 4 10 4 10;
+    -fx-background-color: #25272a;
+    -fx-border-color: #141516;
+    -fx-border-width: 1 0 0 0;
+}
+
+.status-bar .label { -fx-text-fill: #c4c7cb; }
+.status-bar .hints { -fx-text-fill: #8a8f96; }
+.status-bar .label.error { -fx-text-fill: #ff7b72; }
+
+.frame-view { -fx-background-color: #17181a; }
+
+.split-pane > .split-pane-divider { -fx-padding: 0 1 0 1; -fx-background-color: #141516; }
+
+.hint { -fx-text-fill: #9aa0a6; -fx-padding: 6 8 6 8; }
+
+.properties { -fx-padding: 2; -fx-spacing: 2; }
+.section-content { -fx-padding: 6 6 6 6; -fx-spacing: 5; }
+.form-row { -fx-alignment: center-left; }
+
+.titled-pane > .title { -fx-background-color: #303236; -fx-padding: 4 8 4 8; }
+.titled-pane > .title > .text { -fx-font-weight: bold; }
+.titled-pane > .content { -fx-background-color: #2b2d30; -fx-border-color: #202123; }
+
+.tab-pane > .tab-header-area > .headers-region > .tab { -fx-background-radius: 0; }
+
+.number-field { -fx-alignment: center; -fx-cursor: h-resize; }
+.number-field:focused { -fx-cursor: text; }
+
+.list-view { -fx-background-color: #26282b; }
+.list-cell { -fx-padding: 2 6 2 6; }
+.list-cell:filled:selected { -fx-background-color: #34517a; }
+.list-cell:filled:selected .label { -fx-text-fill: white; }
+
+.kind-badge {
+    -fx-min-width: 18;
+    -fx-padding: 0 4 0 4;
+    -fx-alignment: center;
+    -fx-font-weight: bold;
+    -fx-background-radius: 3;
+    -fx-text-fill: #1e1f22;
+}
+.kind-mesh { -fx-background-color: #8fb3e8; }
+.kind-light { -fx-background-color: #f2cf6b; }
+.kind-emitter { -fx-background-color: #f08a65; }
+
+.visibility-toggle { -fx-background-color: transparent; -fx-padding: 0 4 0 4; -fx-text-fill: #d5d7da; }

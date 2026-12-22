@@ -1,147 +1,167 @@
 # Kiến trúc Simple Render
 
-Tài liệu này giải thích cách engine được chia lớp, một frame chạy như thế nào, các thread nói chuyện với nhau
-ra sao, và cách mở rộng.
+Tài liệu này giải thích các module, dữ liệu, một frame chạy ra sao, các thread nói chuyện với nhau thế nào, và cách mở rộng.
 
 ## 1. Nguyên tắc thiết kế
 
-1. **Hai lõi, một chiều phụ thuộc.** `ui` phụ thuộc `engine`, không bao giờ ngược lại. Engine không biết JavaFX tồn tại.
-2. **Mỗi tầng chỉ phụ thuộc tầng dưới nó.** Chỉ tầng `render` được gọi OpenGL.
-3. **Scene là dữ liệu CPU thuần.** Tạo object không cần OpenGL context; renderer tự upload lên GPU ở lần vẽ đầu tiên.
-4. **Chỉ một class biết về thread.** `Engine` sở hữu render thread. `Renderer` và các pass là code đơn luồng, không có lock.
-5. **Renderer chỉ đọc snapshot**, không bao giờ đọc scene đang được UI sửa.
+1. **Mỗi module một việc, một chiều phụ thuộc.** Chiều phụ thuộc do Gradle kiểm tra lúc biên dịch, không phải do quy ước.
+2. **Scene là dữ liệu CPU bất biến.** Sửa object nghĩa là thay nó bằng bản sao đã sửa. Nhờ vậy undo rất đơn giản, và
+   renderer đọc dữ liệu mà không cần khoá.
+3. **Chỉ một class biết về thread.** `Engine` giữ render thread. `Renderer` và các pass là code đơn luồng, không có lock.
+4. **Renderer chỉ đọc snapshot**, không bao giờ đọc scene đang bị UI sửa.
+5. **Pass nào đổi trạng thái GL thì trả lại khi xong** (blending, depth, sampler object, texture đang bind).
 
-## 2. Các tầng
-
-| Tầng (package) | Trách nhiệm | Được phụ thuộc vào |
-| --- | --- | --- |
-| `math` | `Vector3f`, `Matrix4f` (column-major) | (không gì cả) |
-| `asset` | Dữ liệu load từ file: `MeshData`, `MaterialData`, `TextureData`, `SamplerData`. Bất biến, an toàn khi chia sẻ giữa các thread. | `math` |
-| `asset.plugin` | `ModelImporter` (extension point cho plugin), `ModelImportService` (nạp plugin PF4J, chọn importer theo đuôi file) | `asset` |
-| `scene` | Thứ cần vẽ: `Scene`, `SceneObject`, `Transform`, `Camera`, `CameraController`, `Light`, `InputState`, `SceneSnapshot` | `asset`, `math` |
-| `render` | Cách vẽ: `Renderer`, `ScenePass`, `PostProcessPass`, `GpuResourceCache`, `FrustumCuller`, `ShaderLibrary`, `PostProcessSettings` | `scene`, `asset`, `math`, `render.gl` |
-| `render.gl` | Wrapper OpenGL mỏng, mỗi class quản lý một loại object GL: `GlContext`, `ShaderProgram`, `GpuMesh`, `GpuTexture`, `GpuSampler`, `RenderTarget`, `FullscreenQuad` | `asset` |
-| `engine` | Facade `Engine`: render thread, vòng lặp, nhận yêu cầu từ UI; `EngineHost` là hợp đồng với front-end | tất cả ở trên |
-| `ui` (module riêng) | JavaFX: cửa sổ, panel điều khiển, hiển thị frame, gom input | `engine` |
-
-`ArchitectureTest` (trong `engine/src/test`) đọc các lệnh `import` và fail nếu một tầng import tầng phía trên nó.
-
-## 3. Một frame chạy như thế nào
-
-Vòng lặp nằm trong `Engine.runLoop()`, chạy trên thread `render-thread`:
+## 2. Module
 
 ```
-1. applyRequests()        áp dụng yêu cầu mới nhất từ UI: resize, đổi shader, post-process settings
-2. scene.update(dt, input) camera di chuyển theo InputState lấy từ host.pollInput()
-3. scene.snapshot()        chép camera, đèn và (mesh, material, model matrix) của từng object
-4. renderer.render(snapshot, host)
-     ScenePass       ─► sceneTarget (màu RGBA8 + depth)
-                        frustum culling → upload lazy qua GpuResourceCache → vẽ từng object
-     PostProcessPass ─► finalTarget (màu)
-                        một quad toàn màn hình chạy screen_post.frag (bloom, tone map, SSAO, ...)
-     readBack        ─► host.onFrame(pixel BGRA, width, height)
+app ──► ui ──► engine ──► render ──► core
+ └────► plugin-host ──► plugin-api ──► core
+              plugins ──────┘
+```
+
+| Module | Nội dung chính | Được dùng |
+| --- | --- | --- |
+| `core` | `math` (`Vector3f`, `Matrix4f`, `Rotations`, `Ray`), `asset` (`MeshData`, `MaterialData`, `TextureData`, `ProceduralTexture`, `HdrImage`, `PrimitiveMeshes`), `particle` (`EmitterSettings`, `ParticleSystem`), `scene` (`Scene`, `SceneObject`, `Light`, `Environment`, `Camera`, `Picker`, `PostProcessSettings`) | slf4j |
+| `render` | `Renderer` và các pass, `render.gl` (wrapper OpenGL mỏng), shader GLSL | `core`, LWJGL |
+| `engine` | `Engine`, `EngineHost`, `EngineConfig`, `CapturedImage` | `core`; `render` chỉ là `implementation` nên UI không thấy |
+| `plugin-api` | `ModelImporter` (extension point PF4J) | `core`, PF4J |
+| `plugin-host` | `ModelImportService`: nạp plugin, chọn importer theo đuôi file | `plugin-api` |
+| `ui` | Editor JavaFX: `EditorWindow`, `viewport/`, `panel/`, `edit/` (undo), `widget/` | `engine`, JavaFX |
+| `app` | `Main`, `SimpleRenderApp`, `LaunchOptions`, `PluginModelLoader` | `ui`, `plugin-host` |
+
+UI không biết plugin tồn tại: nó chỉ thấy interface `ui.ModelLoader`, còn `app` cài interface đó bằng `plugin-host`.
+`ArchitectureTest` kiểm tra thêm thứ tự các package bên trong `core`: `scene ─► particle, asset ─► math`.
+
+## 3. Dữ liệu và quy ước
+
+- `SceneObject` là record bất biến: `id`, `name`, `visible`, `Transform`, `ObjectContent`. Content là một trong ba loại:
+  `Mesh` (mesh + vật liệu), `Lamp` (đèn), `Emitter` (nguồn hạt).
+- Muốn sửa thì tạo bản sao: `scene.replace(object.withTransform(...))`, `material.with(m -> m.roughness = 0.2f)`.
+  `Light`, `Environment`, `EmitterSettings`, `ProceduralTexture` đều có `with(...)` giống vậy. Bản sao giữ nguyên `id`,
+  nên một bước undo chỉ là cặp (bản cũ, bản mới) cùng vị trí trong danh sách (`ui/edit/Document`).
+- Màu luôn là RGB **tuyến tính**. UI hiện màu sRGB cho người dùng rồi đổi sang tuyến tính khi lưu.
+- Trục Y hướng lên, hệ tay phải, đơn vị là mét. Ma trận là `float[16]` column-major (theo quy ước OpenGL).
+- `Transform` gồm vị trí, góc xoay Euler (độ, áp theo thứ tự X rồi Y rồi Z), và scale.
+- Đèn chiếu theo trục **-Y** cục bộ của object; nguồn hạt phát theo trục **+Y** cục bộ.
+- UV (0, 0) là góc trên bên trái ảnh. Normal map theo quy ước OpenGL (xanh lá hướng lên).
+
+## 4. Một frame
+
+Vòng lặp nằm trong `Engine.runLoop()` trên thread `render-thread`:
+
+```
+1. áp các yêu cầu mới nhất từ UI: resize, đổi shader, post-process settings, chụp ảnh PNG
+2. scene.update(dt, input)       camera di chuyển, các ParticleSystem chạy mô phỏng
+3. scene.snapshot()              chép camera, môi trường, đèn, mesh và hạt đang hiện
+4. renderer.render(snapshot)
+     ScenePass             shadow map ─► environment map (chỉ khi môi trường đổi) ─► nền ─► mesh   → HDR target
+     AmbientOcclusionPass  SSAO, nhân lên HDR target (trước khi vẽ hạt, nền không bị ảnh hưởng)
+     ParticlePass          hạt vẽ đè lên HDR target, mờ dần chỗ chạm vào vật thể
+     PostProcessPass       DOF ─► motion blur ─► bloom ─► tone map ─► sRGB, FXAA, grain   → ảnh 8 bit
+     read back             ─► host.onFrame(pixel BGRA, width, height, camera)
 5. ngủ cho tới frame kế tiếp (mặc định 60 FPS)
 ```
 
-## 4. Mô hình thread
+Trong `ScenePass`, object đục (`OPAQUE`, `MASK`) được vẽ trước theo thứ tự trong scene. Object trong suốt (`BLEND`) vẽ sau,
+sắp từ xa tới gần camera, không ghi depth, dùng alpha premultiplied để kính vẫn giữ được phản chiếu.
+`doubleSided = false` thì bỏ mặt sau, kể cả khi object bị lật bằng scale âm.
+
+## 5. Thread
 
 | Thread | Được làm | Không được làm |
 | --- | --- | --- |
-| JavaFX Application Thread | Dựng UI, xử lý sự kiện, gọi `engine.request...()`, `engine.scene()...` | Gọi OpenGL, chờ render thread |
-| `render-thread` (của `Engine`) | Mọi lời gọi OpenGL (`Renderer`, các pass, `render.gl`) | Đụng vào control JavaFX |
-| `model-import` (của `ControlPanel`) | `engine.loadModel(path)`: đọc file, dựng `MeshData`/`MaterialData`, thêm vào scene | Gọi OpenGL |
+| JavaFX Application Thread | Dựng UI, xử lý sự kiện, sửa scene, gọi `engine.request...()` | Gọi OpenGL, chờ render thread |
+| `render-thread` (của `Engine`) | Mọi lời gọi OpenGL | Đụng vào control JavaFX |
+| Thread nền của UI | Đọc file model và ảnh, sinh texture (`LatestRunner` chỉ giữ yêu cầu mới nhất) | Gọi OpenGL |
 
-Cách dữ liệu đi qua ranh giới thread:
-
-- **UI → engine:** các hàm `request...` chỉ ghi "mong muốn mới nhất" vào `AtomicReference`; render thread lấy ra ở đầu
-  frame kế tiếp. Không cần hàng đợi task, không cần `CompletableFuture`.
-- **Scene:** mọi method của `Scene` đều `synchronized`. UI thêm object hay sửa transform; render thread gọi
-  `update()` và `snapshot()`.
-- **Engine → UI:** `FrameView.onFrame()` copy pixel sang buffer riêng rồi `Platform.runLater(...)`. Nếu JavaFX
-  không theo kịp thì frame cũ bị bỏ, engine không bao giờ phải chờ UI.
-
-## 5. Hợp đồng Engine ↔ front-end
-
-Front-end chỉ cần hai thứ:
-
-```java
-Engine engine = new Engine(EngineConfig.defaults());   // nạp plugin importer
-engine.start(new EngineHost() {                         // khởi động render thread
-    public InputState pollInput() { ... }                // gọi mỗi frame, trên render thread
-    public void onFrame(ByteBuffer bgra, int w, int h) { ... }  // pixel hàng dưới cùng trước
-    public void engineStopped(Throwable error) { ... }   // vòng lặp kết thúc (null = bình thường)
-});
-engine.loadModel(Path.of("test.obj"));                  // chạy trên thread nền
-engine.requestResize(1280, 720);
-engine.stop();                                          // chờ render thread giải phóng GPU
-```
-
-Vì hợp đồng nhỏ như vậy nên có thể viết front-end khác (ghi video, test render headless) mà không cần sửa engine.
+- **UI → engine:** các hàm `request...` ghi "mong muốn mới nhất" vào `AtomicReference`; render thread lấy ra ở đầu frame.
+  `engine.capture(w, h)` trả về `CompletableFuture<CapturedImage>`, render một frame ở kích thước đó mà không làm mô phỏng
+  chạy tiếp.
+- **Scene:** mọi method của `Scene` đều `synchronized`; object bất biến nên dữ liệu trả ra dùng được ngay mà không cần khoá.
+- **Engine → UI:** `FrameView` chép pixel sang buffer riêng rồi gọi `Platform.runLater(...)`. Nếu JavaFX không theo kịp
+  thì frame cũ bị bỏ, engine không bao giờ phải chờ UI. Camera của frame đi kèm, để overlay (icon đèn, khung chọn, trục)
+  khớp với ảnh.
 
 ## 6. Tài nguyên GPU
 
-`SceneObject` chỉ giữ `MeshData` và `MaterialData`. Lần đầu một object được vẽ, `GpuResourceCache` sẽ:
+`GpuResourceCache` upload mesh và texture ở lần vẽ đầu tiên, theo identity của object CPU. Thứ gì không được vẽ trong
+khoảng 120 frame thì bị giải phóng; cần lại thì upload lại. Nhờ vậy kéo slider của texture tự sinh, mỗi bước tạo một
+`TextureData` mới, không làm đầy bộ nhớ GPU. Sampler dùng chung theo giá trị (`SamplerData` là record).
 
-- upload mesh → `GpuMesh` (key theo identity của `MeshData`);
-- upload mỗi texture → `GpuTexture` (key theo identity, nên texture dùng chung giữa nhiều material chỉ upload một lần;
-  texture sRGB dùng `GL_SRGB8_ALPHA8`);
-- tạo sampler → `GpuSampler` (key theo giá trị, vì `SamplerData` là record);
-- slot texture nào trống thì dùng texture mặc định (checkerboard, normal phẳng, ...).
+Những thứ khác cũng tự trả lại bộ nhớ:
+- Ảnh trung gian của các pass (`RenderTargetPool`) bị xoá ngay khi có một frame không cần tới, ví dụ khi tắt một hiệu
+  ứng hay đổi kích thước khung.
+- Shadow map array tăng ngay khi cần thêm lớp. Khi thừa lớp suốt 120 frame thì nó thu nhỏ lại; mỗi lớp 2048² chiếm
+  16 MiB.
+- Ảnh HDRI trên GPU được giữ thêm 120 frame sau khi môi trường thôi dùng nó, để chuyển qua lại thì không phải upload
+  lại, rồi bị xoá.
 
-Tài nguyên sống tới khi `Renderer.close()` được gọi.
-
-## 7. Render pass và trạng thái GL
-
-Hai pass được gọi tuần tự, rõ ràng trong `Renderer.render()`; không có framework "render graph".
-
-**Thứ tự vẽ trong `ScenePass`:** object đục (`OPAQUE`, `MASK`) được vẽ trước theo thứ tự trong scene. Sau đó mới tới object
-trong suốt (`BLEND`), sắp từ xa tới gần camera (theo tâm bounding sphere), không ghi depth, để mỗi lớp blend đè lên
-những gì nằm phía sau nó.
-
-**Alpha trong shader** (`resolveAlpha` trong `default.frag` / `disney_brdf.frag`): `MASK` bỏ (discard) fragment có alpha
-của base color texture nhỏ hơn `uAlphaCutoff`; `BLEND` giữ alpha của texture; `OPAQUE` luôn là 1.
-
-**Màu:** scene shader xuất màu **tuyến tính** (HDR). Tone mapping và gamma chỉ được áp **một lần**, ở `screen_post.frag`.
-Quy tắc: **pass nào đổi trạng thái GL thì phải trả lại khi xong.** `ScenePass` tắt blending, bật lại depth write
-và gỡ các sampler object ở cuối pass. Thiếu bước này, sampler có mipmap của một material glTF sẽ "rò" sang
-`PostProcessPass` và làm cả khung hình bị đen.
-
-Uniform mà mọi scene shader nhận được:
-
-| Uniform | Nội dung |
+| Texture unit | Dùng cho |
 | --- | --- |
-| `uProjection`, `uView`, `uModel`, `uCameraPos` | Camera và object |
-| `uLightCount`, `uLightType[i]`, `uLightColor[i]`, `uLightPosition[i]`, `uLightDirection[i]`, `uLightParams[i]` | Tối đa 8 đèn; `params = (intensity, range, cosInner, cosOuter)` |
-| `uBaseColor`, `uAlphaMode`, `uAlphaCutoff` | Material |
-| `uBaseColorTex`… `uEmissiveTex` (unit 0–4), `u…TexCoord` | Texture và UV set (0/1) của từng slot |
+| 0–6 | Các map của vật liệu, theo thứ tự `TextureMap` (`MaterialBinder`, `material.glsl`) |
+| 7–8 | Shadow map (một depth texture array, so sánh bằng phần cứng) |
+| 9–10 | Environment: irradiance và specular cubemap |
+| 31 | Chỉ dùng tạm khi upload texture |
 
-## 8. Mở rộng
+Các pass toàn màn hình dùng chương trình shader riêng nên có thể dùng lại unit nhỏ.
 
-- **Thêm scene shader:** tạo `shaders/<tên>.vert` + `.frag` trong `engine/src/main/resources`, thêm tên vào
-  `ShaderLibrary.SCENE_SHADERS`. Shader sẽ tự xuất hiện trong combo box của UI.
-- **Thêm hiệu ứng post-process:** thêm field vào `PostProcessSettings` (và vào `copy()`, test sẽ báo nếu quên),
-  set uniform trong `PostProcessPass.setEffectUniforms`, viết code GLSL trong `screen_post.frag`, thêm một dòng
-  `effect(...)` trong `ControlPanel.postProcessSection`.
-- **Thêm pass:** tạo class `XxxPass` trong `render` (có `render(...)` và `close()`), tạo `RenderTarget` cho nó trong
-  `Renderer`, rồi gọi nó trong `Renderer.render()` ở đúng thứ tự.
+## 7. Ánh sáng và môi trường
+
+- Shading: GGX, Smith height-correlated, Fresnel Schlick, diffuse Lambert (`pbr.frag`, `lighting.glsl`); tối đa 16 đèn.
+- `intensity` của đèn là độ sáng mà một bề mặt trắng, nhám, quay thẳng về phía đèn hiển thị (trước tone mapping).
+  SUN: độ sáng đó ở mọi nơi. POINT, SPOT: độ sáng đó ở khoảng cách 1 m, giảm theo 1/d², về 0 mượt tại `range`.
+  AREA (hình chữ nhật trên mặt XZ cục bộ): nhìn từ xa thì như POINT; đèn càng lớn thì bóng càng mềm.
+- Bóng: tất cả nằm trong một depth texture array 24 lớp. SUN dùng 4 cascade, SPOT và AREA dùng 1 lớp, POINT dùng 6.
+  Hết lớp thì các đèn còn lại không có bóng (có log cảnh báo). Vật liệu `MASK` cắt lỗ trong bóng, `BLEND` không đổ bóng.
+- Môi trường (`Environment`): `COLOR`, `SKY` (bầu trời tự sinh, có mặt trời và sương mù) hoặc `HDRI` (ảnh `.hdr`
+  equirectangular). Nó vừa là nền vừa chiếu sáng gián tiếp (irradiance + specular cubemap), chỉ tính lại khi môi trường đổi.
+  Mặt trời của `SKY` chỉ để nhìn: ánh sáng trực tiếp đến từ một đèn SUN (scene mặc định đặt đèn này đúng hướng mặt trời).
+
+## 8. Vật liệu và texture
+
+- `MaterialData` (PBR metallic-roughness): mỗi giá trị được nhân với texture tương ứng nếu có, nên giá trị 1 (hoặc màu
+  trắng) giữ nguyên texture.
+- Mỗi `TextureSlot` có UV set (0 hoặc 1), `UvTransform` (offset, tiling, góc xoay giống `KHR_texture_transform`) và kênh
+  (R, G, B, A) cho các map một giá trị.
+- `ProceduralTexture` sinh ảnh lặp liền mạch ngay trên CPU: NOISE, VORONOI, BRICK, CHECKER. Dùng cho slot `NORMAL` thì độ
+  sáng của hoa văn được coi là độ cao và được đổi thành normal map.
+
+## 9. Hạt
+
+`ParticleSystem` (trong `core`) mô phỏng trên CPU, trong world space, bằng mảng phẳng, độc lập với frame rate: phát hạt
+bằng bộ tích luỹ, chia bước 20 ms, giới hạn 0,25 s sau khi bị khựng. `Scene` giữ một `ParticleSystem` cho mỗi object
+`Emitter`; snapshot chứa `ParticleBatch` (13 float mỗi hạt). `ParticlePass` vẽ quad hướng về camera bằng instancing:
+blending `NORMAL` được sắp từ xa tới gần, `ADDITIVE` thì không cần sắp. Bốn kiểu hạt là SOFT, SMOKE, STREAK, FLAKE.
+Các mẫu có sẵn nằm ở `EmitterPreset`.
+
+## 10. Plugin
+
+Mỗi thư mục trong `plugins/` có `plugin.properties` là một plugin. PF4J nạp nó ở chế độ development từ `build/classes`,
+cùng các thư viện mà task `pluginLibs` chép vào `build/plugin-libs`. Plugin hỏng hay file lỗi không làm sập app:
+`ModelImportService` ghi log và ném `ModelImportException` có tên file kèm lý do.
+
+| Plugin | Đọc được |
+| --- | --- |
+| `obj-plugin` | OBJ: nhiều object / group / `usemtl`, n-gon (kể cả đa giác lõm), chỉ số âm, tự sinh normal và UV khi thiếu; MTL: các giá trị Phong được đổi sang PBR, các map kèm tuỳ chọn `-s -o -bm` |
+| `gltf-plugin` | glTF / GLB: cây node, accessor sparse, Draco, vật liệu PBR, `KHR_texture_transform`, `KHR_materials_emissive_strength`, `KHR_materials_unlit` |
+
+Chưa hỗ trợ: animation, skinning, morph target.
+
+## 11. Mở rộng
+
+- **Thêm scene shader:** tạo `shaders/<tên>.frag` (dùng chung `mesh.vert`, `#include "material.glsl"`), thêm tên vào
+  `ShaderLibrary.SCENE_SHADERS`; nó tự xuất hiện trong ô chọn view mode của UI.
+- **Thêm hiệu ứng hậu kỳ:** thêm field vào `PostProcessSettings` (và vào `copy()`, test sẽ báo nếu quên), xử lý trong
+  `PostProcessPass` hoặc một pass mới, thêm control trong `ui/panel/RenderProperties`.
+- **Thêm pass:** tạo class `XxxPass` trong `render` (có `render(...)` và `close()`), gọi nó trong `Renderer.render()`.
 - **Thêm định dạng model:** tạo plugin mới trong `plugins/`, implement `ModelImporter`, đánh dấu `@Extension`, thêm
-  `plugin.properties` và `include` trong `settings.gradle`. Thư viện riêng của plugin được Gradle tự copy vào
-  `build/plugin-libs` (task `pluginLibs`) và PF4J nạp từ đó; không cần khai báo gì ở module `ui`.
-- **Thêm loại đèn / đổi đèn mặc định:** `Light.defaultRig()`.
+  `plugin.properties` và `include` trong `settings.gradle`. Plugin chỉ được phụ thuộc `plugin-api`.
+- **Thêm loại object:** thêm một record vào `ObjectContent` (sealed), xử lý nó trong `Scene.snapshot()`, renderer và
+  bảng thuộc tính; trình biên dịch chỉ ra mọi `switch` còn thiếu.
 
-## 9. Kiểm thử
+## 12. Kiểm thử
 
-- `gradle test`: unit test cho phần CPU (camera, scene, culling, mesh, settings, parse tham số) cùng `ArchitectureTest`,
-  và test cho importer glTF (GLB, node lồng nhau, sparse accessor, material, Draco).
-- Smoke test app thật: `gradle run --args="--model test.obj --max-frames 300"` sẽ tự thoát sau 300 frame.
-
-## 10. Plugin glTF
-
-| Class | Trách nhiệm |
-| --- | --- |
-| `GltfDocument` | Đọc `.gltf` / `.glb`, giải mã accessor (kiểu số nguyên / normalized / sparse) và buffer view |
-| `GltfModelImporter` | Duyệt cây node của scene mặc định, cộng dồn transform, đọc từng primitive thành `MeshData` |
-| `GltfMaterialLoader` | Material PBR, texture, sampler, `alphaMode`, `KHR_materials_unlit` (hiển thị dưới dạng emissive) |
-| `DracoDecoder` | Giải nén `KHR_draco_mesh_compression` bằng decoder chính thức (draco3d WASM chạy trên GraalJS + GraalWasm) |
-
-Chưa hỗ trợ: animation, skinning, morph target, và thành phần alpha của `baseColorFactor` (chỉ alpha từ texture được dùng).
+- `./gradlew test`: một số test nhỏ cho phần dễ sai: phép tính ma trận và góc xoay, picking, undo, mô phỏng hạt, đọc file
+  `.hdr`, importer OBJ và glTF. Ngoài ra có vài test render thật (dùng `TestRenderer`), lưu ảnh vào `render/build/renders/`.
+- Smoke test app thật: `./gradlew run --args="--model test.obj --max-frames 300"` sẽ tự thoát sau 300 frame;
+  `--export out.png` lưu ảnh để xem.

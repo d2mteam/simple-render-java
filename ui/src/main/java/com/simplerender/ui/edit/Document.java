@@ -1,0 +1,273 @@
+package com.simplerender.ui.edit;
+
+import com.simplerender.scene.Environment;
+import com.simplerender.scene.PostProcessSettings;
+import com.simplerender.scene.Scene;
+import com.simplerender.scene.SceneObject;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * The scene as the editor sees it, with the selection and the undo history. Every edit goes
+ * through here, so that it can be undone.
+ *
+ * <p>An edit is any number of changes followed by one {@link #commit}: dragging a slider changes
+ * an object many times, but it is one undo step. Changes show up in the scene at once.
+ *
+ * <p>Only for the JavaFX thread; the engine reads the same (thread-safe) {@link Scene}.
+ */
+public final class Document {
+    private static final int MAX_UNDO_STEPS = 100;
+    private static final Pattern NUMBERED_NAME = Pattern.compile("(.*?) (\\d+)");
+
+    private final Scene scene;
+    private final Deque<Edit> undoSteps = new ArrayDeque<>();
+    private final Deque<Edit> redoSteps = new ArrayDeque<>();
+    private final Set<Long> selection = new LinkedHashSet<>(); // the last one is the active object
+    private final List<Runnable> listeners = new ArrayList<>();
+
+    // The edit in progress: the first and the latest version of everything it touched.
+    private final Map<Long, Edit.Change> pending = new LinkedHashMap<>();
+    private Environment environmentBefore;
+    private PostProcessSettings postProcess = new PostProcessSettings();
+    private PostProcessSettings postBefore;
+    private List<Long> selectionBefore; // null when no edit is in progress
+
+    public Document(Scene scene) {
+        this.scene = scene;
+    }
+
+    /** {@code listener} runs after every change of the objects, the environment, the selection or the history. */
+    public void addListener(Runnable listener) {
+        listeners.add(listener);
+    }
+
+    public Scene scene() {
+        return scene;
+    }
+
+    public List<SceneObject> objects() {
+        return scene.objects();
+    }
+
+    public Optional<SceneObject> find(long id) {
+        return scene.find(id);
+    }
+
+    // ---- Selection --------------------------------------------------------------------------
+
+    /** The selected objects; the active one (the last one selected) is last. */
+    public List<SceneObject> selection() {
+        return selection.stream().map(scene::find).flatMap(Optional::stream).toList();
+    }
+
+    public Optional<SceneObject> active() {
+        List<SceneObject> selected = selection();
+        return selected.isEmpty() ? Optional.empty() : Optional.of(selected.getLast());
+    }
+
+    /** Selects exactly these objects; the last one becomes the active one. */
+    public void select(Collection<Long> ids) {
+        if (!List.copyOf(selection).equals(List.copyOf(ids))) {
+            selection.clear();
+            selection.addAll(ids);
+            notifyListeners();
+        }
+    }
+
+    /** Shift-click: adds an object to the selection (as the active one), or removes it if it already was active. */
+    public void toggleSelected(long id) {
+        boolean wasActive = active().map(SceneObject::id).orElse(-1L) == id;
+        selection.remove(id);
+        if (!wasActive) {
+            selection.add(id);
+        }
+        notifyListeners();
+    }
+
+    // ---- Changes ----------------------------------------------------------------------------
+
+    /** Puts objects at the end of the list and selects them. */
+    public void add(List<SceneObject> objects) {
+        for (SceneObject object : objects) {
+            record(new Edit.Change(scene.objects().size(), null, object));
+            scene.add(object);
+        }
+        select(objects.stream().map(SceneObject::id).toList());
+        notifyListeners();
+    }
+
+    /** Copies of the selected objects, added and selected. */
+    public List<SceneObject> duplicateSelection() {
+        List<SceneObject> copies = new ArrayList<>();
+        for (SceneObject original : selection()) {
+            copies.add(original.duplicate(uniqueName(original.name(), copies)));
+        }
+        add(copies);
+        return copies;
+    }
+
+    public void deleteSelection() {
+        for (SceneObject object : selection()) {
+            record(new Edit.Change(scene.indexOf(object.id()), object, null));
+            scene.remove(object.id());
+        }
+        select(List.of());
+        notifyListeners();
+    }
+
+    /** Swaps in a new version of an object. Does nothing if the object has been deleted in the meantime. */
+    public void change(SceneObject edited) {
+        change(List.of(edited));
+    }
+
+    /** Like {@link #change(SceneObject)} for several objects; listeners hear about it once. */
+    public void change(List<SceneObject> edited) {
+        for (SceneObject object : edited) {
+            Optional<SceneObject> current = scene.find(object.id());
+            if (current.isPresent()) {
+                record(new Edit.Change(scene.indexOf(object.id()), current.get(), object));
+                scene.replace(object);
+            }
+        }
+        notifyListeners();
+    }
+
+    public Environment environment() {
+        return scene.environment();
+    }
+
+    public void changeEnvironment(Environment edited) {
+        startEdit();
+        if (environmentBefore == null) {
+            environmentBefore = scene.environment();
+        }
+        scene.setEnvironment(edited);
+        notifyListeners();
+    }
+
+    /** The render settings. Treat as read-only: change them with {@link #changePostProcess}. */
+    public PostProcessSettings postProcess() {
+        return postProcess;
+    }
+
+    public void changePostProcess(PostProcessSettings edited) {
+        startEdit();
+        if (postBefore == null) {
+            postBefore = postProcess;
+        }
+        postProcess = edited;
+        notifyListeners();
+    }
+
+    /** Ends the edit in progress: everything changed since the last commit becomes one undo step. */
+    public void commit(String name) {
+        if (selectionBefore == null) {
+            return;
+        }
+        List<Edit.Change> changes = pending.values().stream().filter(Edit.Change::changesSomething).toList();
+        Environment environmentAfter = scene.environment();
+        Environment changedEnvironment = environmentAfter.equals(environmentBefore) ? null : environmentBefore;
+        if (!changes.isEmpty() || changedEnvironment != null || postBefore != null) {
+            undoSteps.push(new Edit(name, changes, changedEnvironment, environmentAfter, postBefore, postProcess,
+                    selectionBefore, List.copyOf(selection)));
+            if (undoSteps.size() > MAX_UNDO_STEPS) {
+                undoSteps.removeLast();
+            }
+            redoSteps.clear();
+        }
+        pending.clear();
+        environmentBefore = null;
+        postBefore = null;
+        selectionBefore = null;
+        notifyListeners();
+    }
+
+    // ---- History ----------------------------------------------------------------------------
+
+    /** Name of the step that {@link #undo} would take back. */
+    public Optional<String> undoName() {
+        return Optional.ofNullable(undoSteps.peek()).map(Edit::name);
+    }
+
+    public Optional<String> redoName() {
+        return Optional.ofNullable(redoSteps.peek()).map(Edit::name);
+    }
+
+    /** Takes back the last step and returns its name, if there was one. */
+    public Optional<String> undo() {
+        commit("Edit");
+        Edit edit = undoSteps.poll();
+        if (edit == null) {
+            return Optional.empty();
+        }
+        edit.undo(scene);
+        postProcess = edit.postBefore() != null ? edit.postBefore() : postProcess;
+        redoSteps.push(edit);
+        restoreSelection(edit.selectionBefore());
+        return Optional.of(edit.name());
+    }
+
+    public Optional<String> redo() {
+        commit("Edit");
+        Edit edit = redoSteps.poll();
+        if (edit == null) {
+            return Optional.empty();
+        }
+        edit.redo(scene);
+        postProcess = edit.postBefore() != null ? edit.postAfter() : postProcess;
+        undoSteps.push(edit);
+        restoreSelection(edit.selectionAfter());
+        return Optional.of(edit.name());
+    }
+
+    // ---- Helpers ----------------------------------------------------------------------------
+
+    /** {@code wanted}, or with a number added if an object already has that name: "Cube 2", "Cube 3", ... */
+    public String uniqueName(String wanted, Collection<SceneObject> alsoTaken) {
+        Set<String> taken = new LinkedHashSet<>();
+        scene.objects().forEach(object -> taken.add(object.name()));
+        alsoTaken.forEach(object -> taken.add(object.name()));
+        if (!taken.contains(wanted)) {
+            return wanted;
+        }
+        Matcher numbered = NUMBERED_NAME.matcher(wanted);
+        String base = numbered.matches() ? numbered.group(1) : wanted;
+        int number = 2;
+        while (taken.contains(base + " " + number)) {
+            number++;
+        }
+        return base + " " + number;
+    }
+
+    private void record(Edit.Change change) {
+        startEdit();
+        pending.merge(change.id(), change, Edit.Change::then);
+    }
+
+    private void startEdit() {
+        if (selectionBefore == null) {
+            selectionBefore = List.copyOf(selection);
+        }
+    }
+
+    private void restoreSelection(List<Long> ids) {
+        selection.clear();
+        ids.stream().filter(id -> scene.find(id).isPresent()).forEach(selection::add);
+        notifyListeners();
+    }
+
+    private void notifyListeners() {
+        listeners.forEach(Runnable::run);
+    }
+}

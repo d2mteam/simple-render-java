@@ -2,17 +2,9 @@ plugins {
     id 'java'
 }
 
-group = 'com.simplerender'
-version = '1.0.0'
-
-repositories {
-    mavenCentral()
-}
-
 dependencies {
-    implementation 'org.pf4j:pf4j:3.12.0'
+    implementation project(':plugin-api')
     annotationProcessor 'org.pf4j:pf4j:3.12.0'
-    implementation project(':engine')
 }
 
 jar {

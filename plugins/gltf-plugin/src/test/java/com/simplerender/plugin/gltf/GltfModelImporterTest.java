@@ -8,9 +8,12 @@ import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.MeshData;
 import com.simplerender.asset.SamplerData;
 import com.simplerender.asset.TextureColorSpace;
+import com.simplerender.asset.TextureMap;
 import com.simplerender.asset.TextureSlot;
-import com.simplerender.asset.plugin.ModelImporter.ImportedModel;
-import com.simplerender.asset.plugin.ModelImporter.ImportedPrimitive;
+import com.simplerender.asset.UvTransform;
+import com.simplerender.math.Vector3f;
+import com.simplerender.plugin.api.ModelImporter.ImportedModel;
+import com.simplerender.plugin.api.ModelImporter.ImportedPrimitive;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -148,17 +151,48 @@ class GltfModelImporterTest {
                  "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}
                 """.formatted(pngDataUri(), dataUri(floats(TRIANGLE)));
         MaterialData material = importSingle(json).materialData();
-        assertArrayEquals(new float[] { 0.5f, 0.25f, 1 }, material.baseColor(), EPSILON);
+        assertEquals(new Vector3f(0.5f, 0.25f, 1), material.baseColor());
         assertEquals(MaterialData.AlphaMode.MASK, material.alphaMode());
         assertEquals(0.3f, material.alphaCutoff(), EPSILON);
 
-        TextureSlot base = material.baseColorTexture().orElseThrow();
+        TextureSlot base = material.texture(TextureMap.BASE_COLOR).orElseThrow();
         assertEquals(1, base.texCoord());
-        assertEquals(TextureColorSpace.SRGB, base.textureData().colorSpace());
-        assertEquals(2, base.textureData().width());
-        assertEquals(new SamplerData(9987, 9728, 33071, SamplerData.REPEAT), base.samplerData().orElseThrow());
-        assertEquals(TextureColorSpace.LINEAR, material.normalTexture().orElseThrow().textureData().colorSpace());
-        assertTrue(material.emissiveTexture().isEmpty());
+        assertEquals(TextureColorSpace.SRGB, base.texture().colorSpace());
+        assertEquals(2, base.texture().width());
+        assertEquals(new SamplerData(9987, 9728, 33071, SamplerData.REPEAT), base.sampler());
+        assertEquals(TextureColorSpace.LINEAR,
+                material.texture(TextureMap.NORMAL).orElseThrow().texture().colorSpace());
+        assertTrue(material.texture(TextureMap.EMISSIVE).isEmpty());
+    }
+
+    @Test
+    void readsNamesTextureTransformAndExtensionFactors() throws Exception {
+        String json = """
+                {"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"name":"Crate","mesh":0}],
+                 "meshes":[{"name":"mesh","primitives":[{"attributes":{"POSITION":0},"material":0}]}],
+                 "materials":[{"normalTexture":{"index":0,"scale":0.5},
+                               "occlusionTexture":{"index":0,"strength":0.25},
+                               "emissiveFactor":[1,0,0],
+                               "pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{
+                                   "KHR_texture_transform":{"offset":[0.5,0.25],"rotation":1.5707964,
+                                                            "scale":[2,3],"texCoord":1}}}},
+                               "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":4}}}],
+                 "textures":[{"source":0}],
+                 "images":[{"uri":"%s"}],
+                 "buffers":[{"byteLength":36,"uri":"%s"}],
+                 "bufferViews":[{"buffer":0,"byteLength":36}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}
+                """.formatted(pngDataUri(), dataUri(floats(TRIANGLE)));
+        ImportedPrimitive primitive = importSingle(json);
+        assertEquals("Crate", primitive.name());
+        MaterialData material = primitive.materialData();
+        assertEquals(4.0f, material.emissiveStrength());
+        assertEquals(0.5f, material.normalStrength());
+        assertEquals(0.25f, material.occlusionStrength());
+        assertEquals(1.0f, material.metallic()); // the default of the specification, not 0
+        TextureSlot base = material.texture(TextureMap.BASE_COLOR).orElseThrow();
+        assertEquals(1, base.texCoord());
+        assertEquals(new UvTransform(0.5f, 0.25f, 2, 3, 90), base.uvTransform());
     }
 
     @Test
@@ -175,9 +209,9 @@ class GltfModelImporterTest {
                  "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}
                 """.formatted(pngDataUri(), dataUri(floats(TRIANGLE)));
         MaterialData material = importSingle(json).materialData();
-        assertTrue(material.baseColorTexture().isEmpty());
-        assertTrue(material.emissiveTexture().isPresent());
-        assertArrayEquals(new float[] { 0, 0, 0 }, material.baseColor(), EPSILON);
+        assertTrue(material.texture(TextureMap.BASE_COLOR).isEmpty());
+        assertTrue(material.texture(TextureMap.EMISSIVE).isPresent());
+        assertEquals(Vector3f.ZERO, material.baseColor());
     }
 
     @Test

@@ -4,8 +4,9 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.simplerender.asset.MeshData;
-import com.simplerender.asset.plugin.ModelImporter;
+import com.simplerender.plugin.api.ModelImporter;
 import com.simplerender.math.Matrix4f;
+import com.simplerender.math.Vector3f;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -31,7 +32,7 @@ public final class GltfModelImporter implements ModelImporter {
     private static final String DRACO = "KHR_draco_mesh_compression";
 
     /** A primitive found while walking the nodes, before its material is loaded. */
-    private record FoundPrimitive(MeshData mesh, int materialIndex, float[] transform) {
+    private record FoundPrimitive(String name, MeshData mesh, int materialIndex, float[] transform) {
     }
 
     @Override
@@ -57,7 +58,8 @@ public final class GltfModelImporter implements ModelImporter {
         List<ImportedPrimitive> primitives = new ArrayList<>();
         for (FoundPrimitive primitive : found) {
             primitives.add(new ImportedPrimitive(
-                    primitive.mesh(), materials.load(primitive.materialIndex()), primitive.transform()));
+                    primitive.name(), primitive.mesh(), materials.load(primitive.materialIndex()),
+                    primitive.transform()));
         }
         logger.info("Imported {} primitive(s) from {}", primitives.size(), path.getFileName());
         return new ImportedModel(primitives);
@@ -100,17 +102,30 @@ public final class GltfModelImporter implements ModelImporter {
         if (node.has("mesh")) {
             JsonObject mesh = document.object("meshes", node.get("mesh").getAsInt());
             JsonArray primitives = mesh == null ? new JsonArray() : GltfDocument.array(mesh, "primitives");
-            for (JsonElement primitive : primitives) {
-                MeshData data = readPrimitive(document, primitive.getAsJsonObject());
+            String name = name(node, mesh);
+            for (int i = 0; i < primitives.size(); i++) {
+                JsonObject primitive = primitives.get(i).getAsJsonObject();
+                MeshData data = readPrimitive(document, primitive);
                 if (data != null) {
-                    int material = GltfDocument.intOr(primitive.getAsJsonObject(), "material", -1);
-                    out.add(new FoundPrimitive(data, material, transform));
+                    String primitiveName = name != null && primitives.size() > 1 ? name + " " + (i + 1) : name;
+                    out.add(new FoundPrimitive(primitiveName, data, GltfDocument.intOr(primitive, "material", -1),
+                            transform));
                 }
             }
         }
         for (JsonElement child : GltfDocument.array(node, "children")) {
             visitNode(document, child.getAsInt(), transform, out);
         }
+    }
+
+    /** The node's name, else the mesh's name, else {@code null}. */
+    private static String name(JsonObject node, JsonObject mesh) {
+        for (JsonObject named : new JsonObject[] { node, mesh }) {
+            if (named != null && named.has("name") && !named.get("name").getAsString().isBlank()) {
+                return named.get("name").getAsString();
+            }
+        }
+        return null;
     }
 
     /** A node's transform: either a {@code matrix} or translation * rotation * scale. */
@@ -218,25 +233,25 @@ public final class GltfModelImporter implements ModelImporter {
         return DracoDecoder.getInstance().decode(compressed, specs);
     }
 
-    /** glTF tangents are vec4: xyz plus w = +-1 telling which way the bitangent points. */
+    /**
+     * glTF tangents are vec4: xyz plus w = +-1, the side the bitangent points to (bitangent = (N x T) * w).
+     * w = -1 is common on mirrored UVs. The tangent is made perpendicular to the normal first.
+     */
     private static float[][] tangentFrame(float[] tangents4, float[] normals) {
         int vertexCount = tangents4.length / 4;
         float[] tangents = new float[vertexCount * 3];
         float[] bitangents = new float[vertexCount * 3];
         for (int v = 0; v < vertexCount; v++) {
-            float tx = tangents4[v * 4];
-            float ty = tangents4[v * 4 + 1];
-            float tz = tangents4[v * 4 + 2];
-            float w = tangents4[v * 4 + 3];
-            float nx = normals[v * 3];
-            float ny = normals[v * 3 + 1];
-            float nz = normals[v * 3 + 2];
-            tangents[v * 3] = tx;
-            tangents[v * 3 + 1] = ty;
-            tangents[v * 3 + 2] = tz;
-            bitangents[v * 3] = (ny * tz - nz * ty) * w; // (N x T) * w
-            bitangents[v * 3 + 1] = (nz * tx - nx * tz) * w;
-            bitangents[v * 3 + 2] = (nx * ty - ny * tx) * w;
+            Vector3f normal = new Vector3f(normals[v * 3], normals[v * 3 + 1], normals[v * 3 + 2]).normalize();
+            Vector3f tangent = new Vector3f(tangents4[v * 4], tangents4[v * 4 + 1], tangents4[v * 4 + 2]);
+            tangent = tangent.subtract(normal.scale(normal.dot(tangent))).normalize();
+            Vector3f bitangent = normal.cross(tangent).scale(tangents4[v * 4 + 3] < 0 ? -1.0f : 1.0f);
+            tangents[v * 3] = tangent.x();
+            tangents[v * 3 + 1] = tangent.y();
+            tangents[v * 3 + 2] = tangent.z();
+            bitangents[v * 3] = bitangent.x();
+            bitangents[v * 3 + 1] = bitangent.y();
+            bitangents[v * 3 + 2] = bitangent.z();
         }
         return new float[][] { tangents, bitangents };
     }

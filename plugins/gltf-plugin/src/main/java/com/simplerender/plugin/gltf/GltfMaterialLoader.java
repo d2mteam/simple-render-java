@@ -6,12 +6,12 @@ import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.SamplerData;
 import com.simplerender.asset.TextureColorSpace;
 import com.simplerender.asset.TextureData;
+import com.simplerender.asset.TextureMap;
 import com.simplerender.asset.TextureSlot;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
+import com.simplerender.asset.UvTransform;
+import com.simplerender.math.Vector3f;
 import java.util.HashMap;
 import java.util.Map;
-import javax.imageio.ImageIO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,7 +23,6 @@ import org.slf4j.LoggerFactory;
  */
 final class GltfMaterialLoader {
     private static final Logger logger = LoggerFactory.getLogger(GltfMaterialLoader.class);
-    private static final float[] DEFAULT_BASE_COLOR = { 0.8f, 0.8f, 0.8f };
 
     private record ImageKey(int imageIndex, TextureColorSpace colorSpace) {
     }
@@ -36,47 +35,92 @@ final class GltfMaterialLoader {
         this.document = document;
     }
 
-    /** The material at {@code index}, or a plain grey material if the index is -1 or invalid. */
+    /** The material at {@code index}; if there is none, the default material of the glTF specification. */
     MaterialData load(int index) {
         return materials.computeIfAbsent(index, this::read);
     }
 
     private MaterialData read(int index) {
-        JsonObject material = document.object("materials", index);
-        if (material == null) {
-            return new MaterialData(DEFAULT_BASE_COLOR, null, null, null, null, null,
-                    MaterialData.AlphaMode.OPAQUE, 0.5f);
-        }
+        JsonObject found = document.object("materials", index);
+        // Without a material: white, fully metallic and rough, as every property has its default.
+        JsonObject material = found != null ? found : new JsonObject();
         JsonObject pbr = material.has("pbrMetallicRoughness")
                 ? material.getAsJsonObject("pbrMetallicRoughness")
                 : new JsonObject();
-
-        float[] baseColor = DEFAULT_BASE_COLOR;
-        if (pbr.has("baseColorFactor")) {
-            JsonArray factor = pbr.getAsJsonArray("baseColorFactor"); // RGBA; alpha is not used yet
-            baseColor = new float[] { factor.get(0).getAsFloat(), factor.get(1).getAsFloat(), factor.get(2).getAsFloat() };
-        }
+        float[] base = floats(pbr, "baseColorFactor", 1, 1, 1, 1);
+        float[] emissive = floats(material, "emissiveFactor", 0, 0, 0);
         TextureSlot baseColorTexture = texture(pbr, "baseColorTexture", TextureColorSpace.SRGB);
         TextureSlot metallicRoughness = texture(pbr, "metallicRoughnessTexture", TextureColorSpace.LINEAR);
-        TextureSlot normal = texture(material, "normalTexture", TextureColorSpace.LINEAR);
-        TextureSlot occlusion = texture(material, "occlusionTexture", TextureColorSpace.LINEAR);
-        TextureSlot emissive = texture(material, "emissiveTexture", TextureColorSpace.SRGB);
+        TextureSlot emissiveTexture = texture(material, "emissiveTexture", TextureColorSpace.SRGB);
+        JsonObject emissiveStrength = extension(material, "KHR_materials_emissive_strength");
+
+        MaterialData result = MaterialData.DEFAULT.with(m -> {
+            m.baseColor = new Vector3f(base[0], base[1], base[2]);
+            m.opacity = base[3];
+            m.metallic = floats(pbr, "metallicFactor", 1)[0];
+            m.roughness = floats(pbr, "roughnessFactor", 1)[0];
+            m.emissiveColor = new Vector3f(emissive[0], emissive[1], emissive[2]);
+            m.emissiveStrength = emissiveStrength == null ? 1.0f : floats(emissiveStrength, "emissiveStrength", 1)[0];
+            m.normalStrength = number(material, "normalTexture", "scale", 1);
+            m.occlusionStrength = number(material, "occlusionTexture", "strength", 1);
+            m.alphaMode = MaterialData.AlphaMode.parse(
+                    material.has("alphaMode") ? material.get("alphaMode").getAsString() : null);
+            m.alphaCutoff = floats(material, "alphaCutoff", 0.5f)[0];
+            m.doubleSided = material.has("doubleSided") && material.get("doubleSided").getAsBoolean();
+        });
+        result = result
+                .withTexture(TextureMap.BASE_COLOR, baseColorTexture)
+                .withTexture(TextureMap.METALLIC, channel(metallicRoughness, TextureSlot.Channel.BLUE))
+                .withTexture(TextureMap.ROUGHNESS, channel(metallicRoughness, TextureSlot.Channel.GREEN))
+                .withTexture(TextureMap.NORMAL, texture(material, "normalTexture", TextureColorSpace.LINEAR))
+                .withTexture(TextureMap.OCCLUSION, texture(material, "occlusionTexture", TextureColorSpace.LINEAR))
+                .withTexture(TextureMap.EMISSIVE, emissiveTexture);
 
         // KHR_materials_unlit: the colour should ignore lighting. The renderer has no unlit
-        // mode, so show the base colour texture as emission (added after lighting) instead.
-        boolean unlit = material.has("extensions")
-                && material.getAsJsonObject("extensions").has("KHR_materials_unlit");
-        if (unlit && baseColorTexture != null) {
-            emissive = baseColorTexture;
-            baseColorTexture = null;
-            baseColor = new float[] { 0.0f, 0.0f, 0.0f };
+        // mode, so show the base colour as emission (added after lighting) instead.
+        if (extension(material, "KHR_materials_unlit") != null) {
+            result = result.with(m -> {
+                m.emissiveColor = m.baseColor;
+                m.emissiveStrength = 1.0f;
+                m.baseColor = Vector3f.ZERO;
+                m.metallic = 0.0f;
+                m.roughness = 1.0f;
+            });
+            result = result.withTexture(TextureMap.EMISSIVE, baseColorTexture)
+                    .withTexture(TextureMap.BASE_COLOR, null);
         }
+        return result;
+    }
 
-        MaterialData.AlphaMode alphaMode = MaterialData.AlphaMode.parse(
-                material.has("alphaMode") ? material.get("alphaMode").getAsString() : null);
-        float alphaCutoff = material.has("alphaCutoff") ? material.get("alphaCutoff").getAsFloat() : 0.5f;
-        return new MaterialData(baseColor, baseColorTexture, normal, metallicRoughness, occlusion, emissive,
-                alphaMode, alphaCutoff);
+    /** The object {@code owner.extensions[name]}, or {@code null}. */
+    private static JsonObject extension(JsonObject owner, String name) {
+        JsonObject extensions = owner.has("extensions") ? owner.getAsJsonObject("extensions") : null;
+        return extensions != null && extensions.has(name) ? extensions.getAsJsonObject(name) : null;
+    }
+
+    /** {@code owner[child][name]} as a number, for the extra settings of a texture reference. */
+    private static float number(JsonObject owner, String child, String name, float fallback) {
+        return owner.has(child) ? floats(owner.getAsJsonObject(child), name, fallback)[0] : fallback;
+    }
+
+    private static TextureSlot channel(TextureSlot slot, TextureSlot.Channel channel) {
+        return slot == null ? null : slot.withChannel(channel);
+    }
+
+    /** A number or an array of numbers, or {@code defaults} if the property is missing. */
+    private static float[] floats(JsonObject owner, String name, float... defaults) {
+        if (!owner.has(name)) {
+            return defaults;
+        }
+        if (!owner.get(name).isJsonArray()) {
+            return new float[] { owner.get(name).getAsFloat() };
+        }
+        JsonArray array = owner.getAsJsonArray(name);
+        float[] values = new float[array.size()];
+        for (int i = 0; i < values.length; i++) {
+            values[i] = array.get(i).getAsFloat();
+        }
+        return values;
     }
 
     /** Reads a texture reference such as {@code owner.normalTexture}, or returns {@code null}. */
@@ -85,9 +129,10 @@ final class GltfMaterialLoader {
             return null;
         }
         JsonObject info = owner.getAsJsonObject(name);
-        JsonObject texture = document.object("textures", info.get("index").getAsInt());
+        int index = GltfDocument.intOr(info, "index", -1);
+        JsonObject texture = document.object("textures", index);
         if (texture == null || !texture.has("source")) {
-            logger.warn("Texture {} has no image", info.get("index"));
+            logger.warn("Texture {} has no image", index);
             return null;
         }
         TextureData image = image(texture.get("source").getAsInt(), colorSpace);
@@ -95,7 +140,17 @@ final class GltfMaterialLoader {
             return null;
         }
         SamplerData sampler = texture.has("sampler") ? sampler(texture.get("sampler").getAsInt()) : null;
-        return new TextureSlot(image, sampler, GltfDocument.intOr(info, "texCoord", 0));
+        TextureSlot slot = TextureSlot.of(image).withSampler(sampler)
+                .withTexCoord(GltfDocument.intOr(info, "texCoord", 0));
+        JsonObject transform = extension(info, "KHR_texture_transform");
+        if (transform == null) {
+            return slot;
+        }
+        float[] offset = floats(transform, "offset", 0, 0);
+        float[] scale = floats(transform, "scale", 1, 1);
+        float rotationDegrees = (float) Math.toDegrees(floats(transform, "rotation", 0)[0]);
+        return slot.withUvTransform(new UvTransform(offset[0], offset[1], scale[0], scale[1], rotationDegrees))
+                .withTexCoord(GltfDocument.intOr(transform, "texCoord", slot.texCoord()));
     }
 
     private SamplerData sampler(int index) {
@@ -105,7 +160,7 @@ final class GltfMaterialLoader {
             return null;
         }
         return new SamplerData(
-                GltfDocument.intOr(sampler, "minFilter", SamplerData.LINEAR),
+                GltfDocument.intOr(sampler, "minFilter", SamplerData.LINEAR_MIPMAP_LINEAR),
                 GltfDocument.intOr(sampler, "magFilter", SamplerData.LINEAR),
                 GltfDocument.intOr(sampler, "wrapS", SamplerData.REPEAT),
                 GltfDocument.intOr(sampler, "wrapT", SamplerData.REPEAT));
@@ -131,32 +186,10 @@ final class GltfMaterialLoader {
                 logger.warn("Image {} has neither a uri nor a bufferView", index);
                 return null;
             }
-            BufferedImage decoded = ImageIO.read(new ByteArrayInputStream(bytes));
-            if (decoded == null) {
-                logger.warn("Image {} is not in a format ImageIO can read", index);
-                return null;
-            }
-            return toTextureData(decoded, colorSpace);
+            return TextureData.decode(bytes, colorSpace);
         } catch (Exception e) {
-            logger.warn("Could not load image {}", index, e);
+            logger.warn("Could not load image {} of {}: {}", index, document.name(), e.toString());
             return null;
         }
-    }
-
-    private static TextureData toTextureData(BufferedImage image, TextureColorSpace colorSpace) {
-        int width = image.getWidth();
-        int height = image.getHeight();
-        byte[] rgba = new byte[width * height * 4];
-        int i = 0;
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                int argb = image.getRGB(x, y);
-                rgba[i++] = (byte) (argb >> 16);
-                rgba[i++] = (byte) (argb >> 8);
-                rgba[i++] = (byte) argb;
-                rgba[i++] = (byte) (argb >> 24);
-            }
-        }
-        return new TextureData(width, height, rgba, colorSpace);
     }
 }

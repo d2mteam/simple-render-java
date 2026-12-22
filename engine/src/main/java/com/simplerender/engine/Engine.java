@@ -1,22 +1,23 @@
 package com.simplerender.engine;
 
-import com.simplerender.asset.plugin.ModelImportService;
-import com.simplerender.asset.plugin.ModelImporter;
-import com.simplerender.render.PostProcessSettings;
 import com.simplerender.render.Renderer;
 import com.simplerender.render.ShaderLibrary;
+import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.Scene;
-import com.simplerender.scene.SceneObject;
-import java.nio.file.Path;
-import java.util.ArrayList;
+import com.simplerender.scene.SceneSnapshot;
+import java.io.IOException;
 import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The engine's public face: owns the scene, the model importers and the render thread.
+ * The engine's public face: owns the scene and the render thread. The UI reaches the
+ * renderer only through this class.
  *
  * <p><b>Threading model.</b> {@link #start} launches one render thread. That thread creates
  * the {@link Renderer} (and with it the OpenGL context) and runs the loop
@@ -27,37 +28,40 @@ import org.slf4j.LoggerFactory;
  * <ul>
  *   <li>{@code request...} methods only record the latest wish; the render thread picks it
  *       up at the start of the next frame. No GL call ever happens on the caller's thread.</li>
- *   <li>{@link #scene()} is thread-safe, and {@link #loadModel} runs on the caller's thread
- *       (it only reads files), so call it from a background thread.</li>
+ *   <li>{@link #capture} works the same way and returns a future.</li>
+ *   <li>{@link #scene()} is thread-safe.</li>
  * </ul>
  */
 public final class Engine {
+    /** Largest width and height that {@link #capture} accepts; more than this is not safe on every GPU. */
+    public static final int MAX_CAPTURE_SIZE = 8192;
+    /** Size of the picture that {@link EngineConfig#exportFile()} asks for. */
+    public static final int EXPORT_WIDTH = 1920;
+    public static final int EXPORT_HEIGHT = 1080;
+
     private static final Logger logger = LoggerFactory.getLogger(Engine.class);
 
     private record Size(int width, int height) {
     }
 
+    private record Capture(Size size, CompletableFuture<CapturedImage> result) {
+    }
+
     private final EngineConfig config;
     private final Scene scene = new Scene();
-    private final ModelImportService importService;
 
     private final AtomicReference<String> requestedShader = new AtomicReference<>();
     private final AtomicReference<Size> requestedSize = new AtomicReference<>();
     private final AtomicReference<PostProcessSettings> requestedPostProcess = new AtomicReference<>();
+    private final Queue<Capture> requestedCaptures = new ConcurrentLinkedQueue<>();
+    private Size viewSize = new Size(1, 1); // render thread only
 
     private volatile boolean running;
     private Thread renderThread;
 
-    /** Creates the engine and loads the model importer plugins from {@code plugins/}. */
+    /** Creates the engine with an empty scene. Does not start rendering. */
     public Engine(EngineConfig config) {
-        this(config, ModelImportService.createDefault());
-    }
-
-    /** Creates the engine and loads the plugins of {@code importService}. Does not start rendering. */
-    public Engine(EngineConfig config, ModelImportService importService) {
         this.config = config;
-        this.importService = importService;
-        importService.loadPlugins();
     }
 
     // ---- Lifecycle --------------------------------------------------------------------------
@@ -88,34 +92,13 @@ public final class Engine {
         }
     }
 
-    // ---- Scene and assets -------------------------------------------------------------------
+    // ---- Scene ------------------------------------------------------------------------------
 
     public Scene scene() {
         return scene;
     }
 
-    /**
-     * Imports a model file and adds its parts to the scene. Blocks while the file is read,
-     * so call it off the UI thread.
-     *
-     * @return the names of the objects that were added
-     */
-    public List<String> loadModel(Path path) {
-        ModelImporter.ImportedModel model = importService.importModel(path);
-        String fileName = path.getFileName().toString();
-        List<SceneObject> objects = new ArrayList<>();
-        for (ModelImporter.ImportedPrimitive primitive : model.primitives()) {
-            String name = model.primitives().size() == 1 ? fileName : fileName + " #" + objects.size();
-            objects.add(new SceneObject(name, primitive.meshData(), primitive.materialData(), primitive.transform()));
-        }
-        scene.addAll(objects);
-        return objects.stream().map(SceneObject::name).toList();
-    }
-
-    public List<String> supportedModelExtensions() {
-        return importService.supportedExtensions();
-    }
-
+    /** Names accepted by {@link #requestShader}; the first one is the default. */
     public List<String> sceneShaders() {
         return ShaderLibrary.SCENE_SHADERS;
     }
@@ -135,6 +118,27 @@ public final class Engine {
         requestedPostProcess.set(settings.copy());
     }
 
+    /**
+     * Renders one extra picture of the scene as it is now, at any size. The view does not show it
+     * and the simulation does not advance.
+     *
+     * <p>The future completes on the render thread, so continue slow work (saving the picture)
+     * with one of its {@code ...Async} methods. It fails if the engine is not running.
+     *
+     * @param width  1 to {@value #MAX_CAPTURE_SIZE} pixels, like {@code height}
+     */
+    public CompletableFuture<CapturedImage> capture(int width, int height) {
+        if (Math.min(width, height) < 1 || Math.max(width, height) > MAX_CAPTURE_SIZE) {
+            throw new IllegalArgumentException("Picture size " + width + " x " + height + " is not possible");
+        }
+        CompletableFuture<CapturedImage> result = new CompletableFuture<>();
+        requestedCaptures.add(new Capture(new Size(width, height), result));
+        if (!running) {
+            cancelCaptures(); // the render thread is gone, or was never there
+        }
+        return result;
+    }
+
     // ---- Render thread ----------------------------------------------------------------------
 
     private void runLoop(EngineHost host) {
@@ -143,6 +147,7 @@ public final class Engine {
             long frameBudgetNanos = config.targetFps() > 0 ? TimeUnit.SECONDS.toNanos(1) / config.targetFps() : 0;
             long previousFrameStart = System.nanoTime();
             int frameCount = 0;
+            boolean finished = false;
             logger.info("Render loop started");
             while (running) {
                 long frameStart = System.nanoTime();
@@ -151,20 +156,31 @@ public final class Engine {
 
                 applyRequests(renderer);
                 scene.update(deltaSeconds, host.pollInput());
-                renderer.render(scene.snapshot(), host);
+                SceneSnapshot snapshot = scene.snapshot();
+                renderer.render(snapshot,
+                        (pixels, width, height) -> host.onFrame(pixels, width, height, snapshot.camera()));
+                if (!requestedCaptures.isEmpty()) {
+                    renderCaptures(renderer, snapshot);
+                    previousFrameStart = System.nanoTime(); // the simulation does not notice the pause
+                }
 
                 frameCount++;
                 if (config.maxFrames() > 0 && frameCount >= config.maxFrames()) {
                     logger.info("Rendered {} frames, stopping", frameCount);
+                    finished = true;
                     break;
                 }
                 sleepUntil(frameStart + frameBudgetNanos);
+            }
+            if (finished && config.exportFile() != null) {
+                export(renderer, scene.snapshot());
             }
         } catch (Throwable t) {
             failure = t;
             logger.error("Render loop failed", t);
         } finally {
             running = false;
+            cancelCaptures();
             logger.info("Render loop stopped");
             host.engineStopped(failure);
         }
@@ -173,6 +189,7 @@ public final class Engine {
     private void applyRequests(Renderer renderer) {
         Size size = requestedSize.getAndSet(null);
         if (size != null) {
+            viewSize = size;
             renderer.resize(size.width(), size.height());
         }
         String shader = requestedShader.getAndSet(null);
@@ -182,6 +199,37 @@ public final class Engine {
         PostProcessSettings postProcess = requestedPostProcess.getAndSet(null);
         if (postProcess != null) {
             renderer.setPostProcessSettings(postProcess);
+        }
+    }
+
+    /** Renders the scene once more at {@link #EXPORT_WIDTH} x {@link #EXPORT_HEIGHT} and saves it. */
+    private void export(Renderer renderer, SceneSnapshot snapshot) throws IOException {
+        CompletableFuture<CapturedImage> picture = capture(EXPORT_WIDTH, EXPORT_HEIGHT);
+        renderCaptures(renderer, snapshot);
+        picture.join().savePng(config.exportFile());
+        logger.info("Saved {}", config.exportFile());
+    }
+
+    private void renderCaptures(Renderer renderer, SceneSnapshot snapshot) {
+        Capture capture;
+        while ((capture = requestedCaptures.poll()) != null) {
+            CompletableFuture<CapturedImage> result = capture.result();
+            try {
+                renderer.resize(capture.size().width(), capture.size().height());
+                renderer.render(snapshot,
+                        (pixels, width, height) -> result.complete(CapturedImage.copyOf(pixels, width, height)));
+            } catch (RuntimeException | OutOfMemoryError e) {
+                result.completeExceptionally(e); // too large, probably; the view goes on
+            } finally {
+                renderer.resize(viewSize.width(), viewSize.height());
+            }
+        }
+    }
+
+    private void cancelCaptures() {
+        Capture capture;
+        while ((capture = requestedCaptures.poll()) != null) {
+            capture.result().completeExceptionally(new IllegalStateException("The engine is not running"));
         }
     }
 
