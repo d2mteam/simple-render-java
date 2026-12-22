@@ -21,12 +21,12 @@ app ──► ui ──► engine ──► render ──► core
 
 | Module | Nội dung chính | Được dùng |
 | --- | --- | --- |
-| `core` | `math` (`Vector3f`, `Matrix4f`, `Rotations`, `Ray`), `asset` (`MeshData`, `MaterialData`, `TextureData`, `ProceduralTexture`, `HdrImage`, `PrimitiveMeshes`), `particle` (`EmitterSettings`, `ParticleSystem`), `scene` (`Scene`, `SceneObject`, `Light`, `Environment`, `Camera`, `Picker`, `PostProcessSettings`) | slf4j |
-| `render` | `Renderer` và các pass, `render.gl` (wrapper OpenGL mỏng), shader GLSL | `core`, LWJGL |
+| `core` | `math` (`Vector3f`, `Matrix4f`, `Rotations`, `Ray`), `asset` (`MeshData`, `MaterialData`, `TextureData`, `ProceduralTexture`, `HdrImage`, `PrimitiveMeshes`), `asset.node` (`NodeGraph`, `ShaderNode`, `NodeType`, `MaterialNodes`), `particle` (`EmitterSettings`, `ParticleSystem`), `scene` (`Scene`, `SceneObject`, `Light`, `Environment`, `Camera`, `Picker`, `PostProcessSettings`) | slf4j |
+| `render` | `Renderer` và các pass, `render.gl` (wrapper OpenGL mỏng), `render.nodes` (sinh GLSL từ node), shader GLSL | `core`, LWJGL |
 | `engine` | `Engine`, `EngineHost`, `EngineConfig`, `CapturedImage` | `core`; `render` chỉ là `implementation` nên UI không thấy |
 | `plugin-api` | `ModelImporter` (extension point PF4J) | `core`, PF4J |
 | `plugin-host` | `ModelImportService`: nạp plugin, chọn importer theo đuôi file | `plugin-api` |
-| `ui` | Editor JavaFX: `EditorWindow`, `viewport/`, `panel/`, `edit/` (undo), `widget/` | `engine`, JavaFX |
+| `ui` | Editor JavaFX: `EditorWindow`, `viewport/`, `panel/`, `nodes/` (node editor), `edit/` (undo), `widget/` | `engine`, JavaFX |
 | `app` | `Main`, `SimpleRenderApp`, `LaunchOptions`, `PluginModelLoader` | `ui`, `plugin-host` |
 
 UI không biết plugin tồn tại: nó chỉ thấy interface `ui.ModelLoader`, còn `app` cài interface đó bằng `plugin-host`.
@@ -95,12 +95,14 @@ Những thứ khác cũng tự trả lại bộ nhớ:
   16 MiB.
 - Ảnh HDRI trên GPU được giữ thêm 120 frame sau khi môi trường thôi dùng nó, để chuyển qua lại thì không phải upload
   lại, rồi bị xoá.
+- Shader của vật liệu node (`NodeMaterials`) không được dùng trong 120 frame thì bị xoá.
 
 | Texture unit | Dùng cho |
 | --- | --- |
-| 0–6 | Các map của vật liệu, theo thứ tự `TextureMap` (`MaterialBinder`, `material.glsl`) |
+| 0–6 | Các map của vật liệu, theo thứ tự `TextureMap` (`MaterialBinder`, `material.glsl`); vật liệu node: ảnh 1–7 |
 | 7–8 | Shadow map (một depth texture array, so sánh bằng phần cứng) |
 | 9–10 | Environment: irradiance và specular cubemap |
+| 11–30 | Vật liệu node: ảnh 8–27 (`GeneratedMaterial.textureUnit`) |
 | 31 | Chỉ dùng tạm khi upload texture |
 
 Các pass toàn màn hình dùng chương trình shader riêng nên có thể dùng lại unit nhỏ.
@@ -125,6 +127,25 @@ Các pass toàn màn hình dùng chương trình shader riêng nên có thể d�
   (R, G, B, A) cho các map một giá trị.
 - `ProceduralTexture` sinh ảnh lặp liền mạch ngay trên CPU: NOISE, VORONOI, BRICK, CHECKER. Dùng cho slot `NORMAL` thì độ
   sáng của hoa văn được coi là độ cao và được đổi thành normal map.
+
+### Vật liệu node
+
+- `MaterialData.nodes` là một `NodeGraph` (record bất biến: các `ShaderNode` và `NodeLink`), hoặc `null` nếu vật liệu
+  không dùng node. Có graph thì chỉ `alphaMode`, `alphaCutoff`, `doubleSided` còn có tác dụng; các giá trị khác vẫn được
+  giữ để tắt node thì vật liệu quay về như cũ.
+- `NodeType` liệt kê 38 loại node, giống tên và socket trong Blender; Javadoc của từng loại ghi công thức nó tính. Một
+  socket vào không có dây thì dùng giá trị của nó; nối dây khác kiểu thì đổi kiểu như Blender (màu sang số là độ sáng
+  0.2126 / 0.7152 / 0.0722, vector sang số là trung bình). `NodeGraph.canLink` không cho nối vòng, hay nối shader vào
+  socket giá trị.
+- `NodeShaderGenerator` chỉ viết các node có đường nối tới Material Output, node nào cũng đứng sau các node nó đọc, thành
+  GLSL thay cho `material.glsl`: cùng `readSurface()` và `discardCutout()` trên `Surface` của `surface.glsl`, nên
+  `pbr.frag` và `shadow_cutout.frag` không phải đổi. Các hàm dùng chung nằm trong `shaders/nodes/`.
+- GLSL chỉ phụ thuộc cấu trúc của graph (loại node, dây, lựa chọn, có ảnh hay không, số stop của Color Ramp); các con số
+  nằm trong `uniform vec4 uNodeConstants[]`. Nhờ vậy kéo slider không phải biên dịch lại; chỉ thêm node hay nối dây mới
+  phải biên dịch (khoảng 30–50 ms, trên render thread). Shader được cache theo text GLSL. Shader nào không biên dịch
+  được thì bị ghi log một lần, và mesh được vẽ bằng vật liệu thường.
+- `MaterialNodes.fromMaterial` (nút *Use Nodes*) dựng graph cho kết quả giống hệt vật liệu thường: mỗi texture thành một
+  Image Texture (thêm Mapping khi có `UvTransform`, UV Map khi dùng UV set 1), các hệ số thành Math hay Mix Color.
 
 ## 9. Hạt
 
@@ -156,12 +177,16 @@ Chưa hỗ trợ: animation, skinning, morph target.
 - **Thêm pass:** tạo class `XxxPass` trong `render` (có `render(...)` và `close()`), gọi nó trong `Renderer.render()`.
 - **Thêm định dạng model:** tạo plugin mới trong `plugins/`, implement `ModelImporter`, đánh dấu `@Extension`, thêm
   `plugin.properties` và `include` trong `settings.gradle`. Plugin chỉ được phụ thuộc `plugin-api`.
+- **Thêm loại node:** thêm một hằng vào `NodeType` (category, socket, setting, Javadoc ghi công thức), rồi viết GLSL cho
+  nó trong class `render.nodes.<Category>Nodes` tương ứng (thiếu thì lúc sinh shader sẽ báo lỗi). Menu Shift + A tự
+  có node mới.
 - **Thêm loại object:** thêm một record vào `ObjectContent` (sealed), xử lý nó trong `Scene.snapshot()`, renderer và
   bảng thuộc tính; trình biên dịch chỉ ra mọi `switch` còn thiếu.
 
 ## 12. Kiểm thử
 
 - `./gradlew test`: một số test nhỏ cho phần dễ sai: phép tính ma trận và góc xoay, picking, undo, mô phỏng hạt, đọc file
-  `.hdr`, importer OBJ và glTF. Ngoài ra có vài test render thật (dùng `TestRenderer`), lưu ảnh vào `render/build/renders/`.
+  `.hdr`, importer OBJ và glTF, graph node và việc sửa graph trong editor. Ngoài ra có vài test render thật (dùng `TestRenderer`), lưu ảnh vào `render/build/renders/`;
+  `NodeMaterialsTest` kiểm tra vật liệu sau *Use Nodes* cho ảnh giống vật liệu thường (sai khác trung bình dưới 1/255).
 - Smoke test app thật: `./gradlew run --args="--model test.obj --max-frames 300"` sẽ tự thoát sau 300 frame;
   `--export out.png` lưu ảnh để xem.

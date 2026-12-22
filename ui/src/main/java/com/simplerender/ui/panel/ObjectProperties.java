@@ -23,6 +23,7 @@ final class ObjectProperties {
     private final Document document;
     private final Executor executor;
     private final StatusBar status;
+    private final Runnable openNodes;
     private final Label info = new Label();
     private final ScrollPane scroll = new ScrollPane();
     private final VBox root = new VBox(info, scroll);
@@ -30,10 +31,11 @@ final class ObjectProperties {
     private long shownId = -1;
     private Class<?> shownKind;
 
-    ObjectProperties(Document document, Executor executor, StatusBar status) {
+    ObjectProperties(Document document, Executor executor, StatusBar status, Runnable openNodes) {
         this.document = document;
         this.executor = executor;
         this.status = status;
+        this.openNodes = openNodes;
         info.getStyleClass().add("hint");
         info.setWrapText(true);
         scroll.setFitToWidth(true);
@@ -90,7 +92,7 @@ final class ObjectProperties {
                 (o, v) -> o.withTransform(o.transform().withScale(v)));
 
         switch (object.content()) {
-            case ObjectContent.Mesh mesh -> MaterialRows.addTo(form, executor, status);
+            case ObjectContent.Mesh mesh -> MaterialRows.addTo(form, executor, status, openNodes);
             case ObjectContent.Lamp lamp -> LightRows.addTo(form);
             case ObjectContent.Emitter emitter -> EmitterRows.addTo(form);
         }

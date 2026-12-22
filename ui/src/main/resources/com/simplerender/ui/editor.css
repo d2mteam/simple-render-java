@@ -67,3 +67,65 @@
 .kind-emitter { -fx-background-color: #f08a65; }
 
 .visibility-toggle { -fx-background-color: transparent; -fx-padding: 0 4 0 4; -fx-text-fill: #d5d7da; }
+
+/* ---- Node editor ------------------------------------------------------------------------------ */
+
+.node-editor { -fx-background-color: #1d1d1f; }
+.node-editor .hint { -fx-font-size: 13px; }
+
+.node-view {
+    -fx-background-color: #3b3b3e;
+    -fx-background-radius: 6;
+    -fx-border-color: #121213;
+    -fx-border-radius: 6;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.55), 8, 0.1, 0, 2);
+}
+.node-view.selected { -fx-border-color: #e08a1e; -fx-border-width: 1.5; }
+.node-view.active { -fx-border-color: #ffffff; -fx-border-width: 1.5; }
+
+.node-header {
+    -fx-padding: 3 10 3 10;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+    -fx-background-radius: 6 6 0 0;
+}
+
+.node-section { -fx-padding: 3 0 3 0; -fx-spacing: 2; }
+.node-view .label { -fx-text-fill: #dcdcdc; }
+.socket-row { -fx-padding: 1 12 1 12; -fx-min-height: 22; }
+.node-row { -fx-padding: 0 12 3 12; }
+.node-view .node-header { -fx-text-fill: white; }
+
+/* The settings in the middle of a node get a margin, like the rows. */
+.node-view > .node-section > .combo-box,
+.node-view > .node-section > .check-box,
+.node-view > .node-section > .vbox,
+.node-view > .node-section > .hbox:not(.socket-row) { -fx-padding: 0 10 0 10; }
+.node-view > .node-section > .combo-box { -fx-padding: 0; -fx-pref-height: 22; }
+.node-view .check-box { -fx-label-padding: 0 0 0 6; }
+
+.node-view .combo-box, .node-view .button, .node-view .color-picker { -fx-font-size: 11px; }
+
+.bar-field {
+    -fx-background-color: #2a2a2d;
+    -fx-background-radius: 4;
+    -fx-padding: 2 8 2 8;
+    -fx-min-height: 20;
+    -fx-cursor: h-resize;
+}
+.bar-fill { -fx-background-color: #4a6fa5; -fx-background-radius: 4; }
+.bar-editor { -fx-padding: 0 6 0 6; -fx-background-radius: 4; }
+
+.add-node-menu { -fx-background-color: #2b2d30; -fx-border-color: #141516; -fx-padding: 6; -fx-spacing: 4; }
+.add-node-category { -fx-text-fill: #8a8f96; -fx-font-weight: bold; -fx-padding: 6 4 2 4; }
+.add-node-item { -fx-background-color: transparent; -fx-alignment: center-left; -fx-padding: 3 10 3 10; }
+.add-node-item:hover { -fx-background-color: #3d6fb4; }
+.add-node-item.first-match { -fx-background-color: #34517a; }
+
+.node-view .combo-box-base, .node-view .color-picker.button { -fx-background-color: #2a2a2d; -fx-background-radius: 4; }
+.node-view .combo-box-base:hover, .node-view .button:hover { -fx-background-color: #343438; }
+.node-view .button { -fx-background-color: #2f2f33; -fx-background-radius: 4; }
+.node-view .color-picker { -fx-color-label-visible: false; }
+.node-view .combo-box .list-cell { -fx-text-fill: #dcdcdc; }
+.node-view .combo-box .list-cell:filled:selected { -fx-background-color: transparent; }
+.node-view .number-field { -fx-padding: 2 3 2 3; -fx-font-size: 11px; }

@@ -3,6 +3,7 @@ package com.simplerender.ui;
 import com.simplerender.engine.Engine;
 import com.simplerender.ui.edit.Document;
 import java.util.List;
+import javafx.beans.property.BooleanProperty;
 import javafx.collections.FXCollections;
 import javafx.geometry.Orientation;
 import javafx.scene.Node;
@@ -10,6 +11,7 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Separator;
+import javafx.scene.control.ToggleButton;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -18,9 +20,12 @@ import javafx.scene.layout.Region;
 final class Toolbar {
     private final HBox bar = new HBox(8);
 
-    /** @param addMenu the "Add" button; the actions run when the matching button is pressed */
-    Toolbar(Engine engine, Document document, String initialShader, Node addMenu, Runnable open, Runnable undo,
-            Runnable redo, Runnable export) {
+    /**
+     * @param addMenu    the "Add" button; the actions run when the matching button is pressed
+     * @param showNodes  whether the node editor is shown; the "Nodes" toggle and other code change it
+     */
+    Toolbar(Engine engine, Document document, String initialShader, Node addMenu, BooleanProperty showNodes,
+            Runnable open, Runnable undo, Runnable redo, Runnable export) {
         bar.getStyleClass().add("toolbar");
         Button openButton = button("Open model…", open);
         Button undoButton = button("Undo", undo);
@@ -38,11 +43,14 @@ final class Toolbar {
         viewMode.setValue(shaders.contains(initialShader) ? initialShader : shaders.get(0));
         viewMode.valueProperty().addListener((observable, old, name) -> engine.requestShader(name));
 
+        ToggleButton nodes = new ToggleButton("Nodes");
+        nodes.selectedProperty().bindBidirectional(showNodes);
+
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         bar.getChildren().addAll(openButton, addMenu, new Separator(Orientation.VERTICAL), undoButton, redoButton,
-                new Separator(Orientation.VERTICAL), new Label("View mode"), viewMode, spacer,
-                button("Export PNG…", export));
+                new Separator(Orientation.VERTICAL), new Label("View mode"), viewMode,
+                new Separator(Orientation.VERTICAL), nodes, spacer, button("Export PNG…", export));
     }
 
     Node node() {

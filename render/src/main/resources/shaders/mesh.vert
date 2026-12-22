@@ -11,6 +11,7 @@ uniform mat4 uViewProjection;
 uniform mat4 uModel;
 
 out vec3 vWorldPosition;
+out vec3 vObjectPosition;
 out vec3 vNormal;
 out vec3 vTangent;
 out vec3 vBitangent;
@@ -21,6 +22,7 @@ void main() {
     vec4 worldPosition = uModel * vec4(aPosition, 1.0);
     mat3 model = mat3(uModel);
     vWorldPosition = worldPosition.xyz;
+    vObjectPosition = aPosition;
     vNormal = transpose(inverse(model)) * aNormal; // stays perpendicular under non-uniform scale
     vTangent = model * aTangent;
     vBitangent = model * aBitangent;

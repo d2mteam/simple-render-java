@@ -1,6 +1,7 @@
 package com.simplerender.ui;
 
 import com.simplerender.ui.edit.Document;
+import com.simplerender.ui.nodes.NodeEditor;
 import com.simplerender.ui.viewport.Viewport;
 import com.simplerender.ui.widget.StatusBar;
 import java.util.Set;
@@ -12,7 +13,8 @@ import javafx.scene.input.KeyEvent;
 
 /**
  * Keyboard shortcuts of the whole window. They are ignored while a text field has the focus, so
- * typing a name never moves the camera or deletes an object.
+ * typing a name never moves the camera or deletes an object. While the node editor has the focus or the mouse
+ * is over it, it gets the keys (X deletes nodes, not objects); only undo and redo stay the window's.
  */
 final class Shortcuts {
     private static final Set<KeyCode> FLY_KEYS =
@@ -21,11 +23,13 @@ final class Shortcuts {
     private final Document document;
     private final Viewport viewport;
     private final StatusBar status;
+    private final NodeEditor nodeEditor;
 
-    Shortcuts(Document document, Viewport viewport, StatusBar status) {
+    Shortcuts(Document document, Viewport viewport, StatusBar status, NodeEditor nodeEditor) {
         this.document = document;
         this.viewport = viewport;
         this.status = status;
+        this.nodeEditor = nodeEditor;
     }
 
     void install(Scene scene) {
@@ -62,12 +66,18 @@ final class Shortcuts {
             event.consume();
             return;
         }
-        if (handleEditing(event) || (viewport.isHovered() && handleViewKey(event))) {
+        if (nodeEditor.isActive()) {
+            if (nodeEditor.key(event) || handleHistory(event)) {
+                event.consume();
+            }
+            return;
+        }
+        if (handleHistory(event) || handleDelete(event) || (viewport.isHovered() && handleViewKey(event))) {
             event.consume();
         }
     }
 
-    private boolean handleEditing(KeyEvent event) {
+    private boolean handleHistory(KeyEvent event) {
         KeyCode key = event.getCode();
         if (event.isShortcutDown() && key == KeyCode.Z) {
             if (event.isShiftDown()) {
@@ -77,12 +87,19 @@ final class Shortcuts {
             }
         } else if (event.isShortcutDown() && key == KeyCode.Y) {
             redo();
-        } else if (!event.isShortcutDown() && !event.isAltDown() && !event.isShiftDown()
-                && (key == KeyCode.DELETE || key == KeyCode.X)) {
-            deleteSelection();
         } else {
             return false;
         }
+        return true;
+    }
+
+    private boolean handleDelete(KeyEvent event) {
+        KeyCode key = event.getCode();
+        if (event.isShortcutDown() || event.isAltDown() || event.isShiftDown()
+                || (key != KeyCode.DELETE && key != KeyCode.X)) {
+            return false;
+        }
+        deleteSelection();
         return true;
     }
 

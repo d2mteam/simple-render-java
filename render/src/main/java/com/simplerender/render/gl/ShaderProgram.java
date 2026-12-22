@@ -77,6 +77,14 @@ public final class ShaderProgram implements AutoCloseable {
         }
     }
 
+    /** Sets a whole array of vec4 at once; {@code values} holds four numbers per element. */
+    public void setVec4Array(String name, float[] values) {
+        int location = location(name);
+        if (location >= 0) {
+            GL20.glUniform4fv(location, values);
+        }
+    }
+
     /** Sets a 4x4 matrix given in column-major order. */
     public void setMat4(String name, float[] matrix) {
         int location = location(name);

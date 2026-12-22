@@ -142,6 +142,18 @@ final class Form<T> {
         return into(content);
     }
 
+    /** Like {@link #section(String, boolean)}; the whole box is only shown while {@code shownIf} holds. */
+    Form<T> section(String title, boolean expanded, Predicate<T> shownIf) {
+        VBox content = new VBox();
+        content.getStyleClass().add("section-content");
+        TitledPane pane = new TitledPane(title, content);
+        pane.setExpanded(expanded);
+        pane.setAnimated(false);
+        target.getChildren().add(pane);
+        new Row(pane, value -> { }).showIf(shownIf);
+        return into(content);
+    }
+
     /** The same form with its rows going to another place. */
     Form<T> into(VBox box) {
         return new Form<>(box, refreshers, current, apply, done);

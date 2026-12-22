@@ -1,6 +1,7 @@
 package com.simplerender.render;
 
 import com.simplerender.asset.MaterialData.AlphaMode;
+import com.simplerender.math.Vector3f;
 import com.simplerender.render.gl.DepthTextureArray;
 import com.simplerender.render.gl.GpuSampler;
 import com.simplerender.render.gl.ShaderProgram;
@@ -27,6 +28,7 @@ final class ShadowMaps implements AutoCloseable {
 
     private final GpuResourceCache resources;
     private final MaterialBinder materials;
+    private final NodeMaterials nodeMaterials;
     private final ShaderProgram solidShader = ShaderLibrary.load("mesh.vert", "shadow_solid.frag");
     private final ShaderProgram cutoutShader = ShaderLibrary.load("mesh.vert", "shadow_cutout.frag");
     private final FrustumCuller culler = new FrustumCuller();
@@ -36,15 +38,17 @@ final class ShadowMaps implements AutoCloseable {
     private int framesTooLarge; // frames in a row that needed fewer layers than maps has
     private int lightsWithoutMap;
 
-    ShadowMaps(GpuResourceCache resources, MaterialBinder materials) {
+    ShadowMaps(GpuResourceCache resources, MaterialBinder materials, NodeMaterials nodeMaterials) {
         this.resources = resources;
         this.materials = materials;
+        this.nodeMaterials = nodeMaterials;
         MaterialBinder.assignTextureUnits(cutoutShader);
     }
 
     /** Draws the maps for all lights of the scene. Leaves its own framebuffer bound. */
     void render(SceneSnapshot scene, float aspectRatio) {
         chooseViews(scene, aspectRatio);
+        Vector3f eye = scene.camera().position();
         fitMaps();
         GL11.glEnable(GL11.GL_DEPTH_TEST);
         GL11.glDepthMask(true);
@@ -52,10 +56,11 @@ final class ShadowMaps implements AutoCloseable {
             maps.beginLayer(layer, views.get(layer).resolution());
             // Not the camera's culling: something behind the camera can throw its shadow into view.
             culler.update(views.get(layer).worldToClip());
-            drawCasters(scene, AlphaMode.OPAQUE, solidShader, views.get(layer));
-            drawCasters(scene, AlphaMode.MASK, cutoutShader, views.get(layer));
+            drawCasters(scene, AlphaMode.OPAQUE, solidShader, views.get(layer), eye);
+            drawCasters(scene, AlphaMode.MASK, cutoutShader, views.get(layer), eye);
         }
         MaterialBinder.unbind();
+        nodeMaterials.unbind();
     }
 
     /** Index of the first map of a light, or -1 if it casts no shadow. */
@@ -131,15 +136,28 @@ final class ShadowMaps implements AutoCloseable {
         lightsWithoutMap = skipped;
     }
 
-    private void drawCasters(SceneSnapshot scene, AlphaMode alphaMode, ShaderProgram shader, ShadowView view) {
+    private void drawCasters(SceneSnapshot scene, AlphaMode alphaMode, ShaderProgram shader, ShadowView view,
+            Vector3f eye) {
         shader.use();
         shader.setMat4("uViewProjection", view.worldToClip());
+        nodeMaterials.beginPass(NodeMaterials.Pass.CUTOUT, program -> {
+            program.setMat4("uViewProjection", view.worldToClip());
+            program.setVec3("uNodeCameraPosition", eye);
+        });
         for (MeshItem item : scene.meshes()) {
             if (item.material().alphaMode() == alphaMode && culler.isVisible(item.mesh(), item.modelMatrix())) {
-                shader.setMat4("uModel", item.modelMatrix());
+                ShaderProgram program = shader;
                 if (alphaMode == AlphaMode.MASK) {
-                    materials.bind(shader, item.material());
+                    ShaderProgram nodeProgram = nodeMaterials.program(item.material());
+                    if (nodeProgram != null) {
+                        program = nodeProgram;
+                        nodeMaterials.bind(program, item.material());
+                    } else {
+                        shader.use();
+                        materials.bind(shader, item.material());
+                    }
                 }
+                program.setMat4("uModel", item.modelMatrix());
                 resources.mesh(item.mesh()).draw();
             }
         }

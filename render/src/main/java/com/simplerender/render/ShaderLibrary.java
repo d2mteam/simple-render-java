@@ -4,7 +4,9 @@ import com.simplerender.render.gl.ShaderProgram;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -47,9 +49,14 @@ public final class ShaderLibrary {
     }
 
     static ShaderProgram load(String vertexFile, String fragmentFile) {
+        return load(vertexFile, fragmentFile, null);
+    }
+
+    /** As {@link #load(String, String)}, with {@code materialSource} in place of {@code material.glsl} if given. */
+    static ShaderProgram load(String vertexFile, String fragmentFile, String materialSource) {
         logger.info("Compiling shader {} + {}", vertexFile, fragmentFile);
         try {
-            return new ShaderProgram(readSource(vertexFile), readSource(fragmentFile));
+            return new ShaderProgram(readSource(vertexFile, null), readSource(fragmentFile, materialSource));
         } catch (IllegalStateException e) {
             throw new IllegalStateException(vertexFile + " + " + fragmentFile + ": " + e.getMessage(), e);
         }
@@ -57,8 +64,26 @@ public final class ShaderLibrary {
 
     /** Reads a shader file and replaces its {@code #include} lines. */
     static String readSource(String file) {
-        Matcher includes = INCLUDE.matcher(readFile(file));
-        return includes.replaceAll(match -> Matcher.quoteReplacement(readSource(match.group(1))));
+        return readSource(file, null);
+    }
+
+    /**
+     * As {@link #readSource(String)}; {@code materialSource}, if given, is the text of {@code material.glsl}.
+     * A file is included only once, so files may include what they need without clashing.
+     */
+    private static String readSource(String file, String materialSource) {
+        return expand(readFile(file), new HashSet<>(), materialSource);
+    }
+
+    private static String expand(String source, Set<String> included, String materialSource) {
+        return INCLUDE.matcher(source).replaceAll(match -> {
+            String name = match.group(1);
+            if (!included.add(name)) {
+                return "";
+            }
+            String text = name.equals("material.glsl") && materialSource != null ? materialSource : readFile(name);
+            return Matcher.quoteReplacement(expand(text, included, materialSource));
+        });
     }
 
     private static String readFile(String file) {

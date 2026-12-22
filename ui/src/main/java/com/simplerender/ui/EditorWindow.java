@@ -6,6 +6,7 @@ import com.simplerender.scene.CameraSnapshot;
 import com.simplerender.scene.InputState;
 import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.ui.edit.Document;
+import com.simplerender.ui.nodes.NodeEditor;
 import com.simplerender.ui.panel.ObjectList;
 import com.simplerender.ui.panel.PropertiesPanel;
 import com.simplerender.ui.viewport.Viewport;
@@ -16,6 +17,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javafx.application.Platform;
 import javafx.beans.InvalidationListener;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.SplitPane;
@@ -24,8 +27,8 @@ import javafx.scene.layout.Region;
 import javafx.stage.Stage;
 
 /**
- * The editor window: toolbar on top, the viewport in the middle, the object list and the
- * properties on the right, the status line at the bottom.
+ * The editor window: toolbar on top, the viewport in the middle (with the node editor below it when "Nodes"
+ * is on), the object list and the properties on the right, the status line at the bottom.
  *
  * <p>The window and the {@link Engine} only meet through {@link EngineHost} (engine to UI)
  * and the engine's request methods (UI to engine).
@@ -46,6 +49,8 @@ public final class EditorWindow {
     private final ExportPng export;
     private final ObjectList objectList;
     private final PropertiesPanel properties;
+    private final NodeEditor nodeEditor;
+    private final BooleanProperty showNodes = new SimpleBooleanProperty(false);
     private final String initialShader;
     private PostProcessSettings sentPostProcess;
 
@@ -55,17 +60,18 @@ public final class EditorWindow {
         document = new Document(engine.scene());
         viewport = new Viewport(document, status);
         opener = new ModelOpener(modelLoader, document, viewport, status, background);
-        shortcuts = new Shortcuts(document, viewport, status);
+        nodeEditor = new NodeEditor(document, background, status);
+        shortcuts = new Shortcuts(document, viewport, status, nodeEditor);
         addMenu = new AddMenu(document);
         export = new ExportPng(engine, status, background);
         objectList = new ObjectList(document);
-        properties = new PropertiesPanel(document, background, status);
+        properties = new PropertiesPanel(document, background, status, () -> showNodes.set(true));
         resizeEngineWith(viewport.node());
     }
 
     /** Shows the window and starts the engine. {@code modelPath} is loaded first unless it is {@code null}. */
     public void show(Stage stage, Path modelPath) {
-        Toolbar toolbar = new Toolbar(engine, document, initialShader, addMenu.node(),
+        Toolbar toolbar = new Toolbar(engine, document, initialShader, addMenu.node(), showNodes,
                 () -> opener.choose(stage), shortcuts::undo, shortcuts::redo,
                 () -> export.run(stage, (int) viewport.node().getWidth(), (int) viewport.node().getHeight()));
 
@@ -74,7 +80,18 @@ public final class EditorWindow {
         side.setDividerPositions(0.25);
         side.setPrefWidth(360);
         side.setMinWidth(300);
-        SplitPane center = new SplitPane(viewport.node(), side);
+        // The node editor sits below the viewport, like Blender's Shader Editor, while "Nodes" is on.
+        SplitPane main = new SplitPane(viewport.node());
+        main.setOrientation(javafx.geometry.Orientation.VERTICAL);
+        showNodes.addListener((observable, was, shown) -> {
+            if (shown && !main.getItems().contains(nodeEditor.node())) {
+                main.getItems().add(nodeEditor.node());
+                main.setDividerPositions(0.62);
+            } else if (!shown) {
+                main.getItems().remove(nodeEditor.node());
+            }
+        });
+        SplitPane center = new SplitPane(main, side);
         center.setDividerPositions(0.74);
         SplitPane.setResizableWithParent(side, false);
 

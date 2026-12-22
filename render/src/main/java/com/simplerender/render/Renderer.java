@@ -66,6 +66,7 @@ public final class Renderer implements AutoCloseable {
         postProcessPass.render(sceneTarget, finalTarget, scene.camera(), postProcessSettings);
         readBack(output);
         pool.endFrame();
+        scenePass.endFrame();
         resources.endFrame();
     }
 

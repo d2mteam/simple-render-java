@@ -6,6 +6,8 @@ Mục tiêu của project: **đơn giản, dễ đọc, kiến trúc rõ ràng**
 - **Ánh sáng:** vật liệu PBR; đèn sun, point, spot, area đều có bóng đổ; môi trường là màu trơn, bầu trời tự sinh hoặc ảnh HDRI.
 - **Texture:** map màu, metallic, roughness, normal, AO, emissive, alpha; mỗi map chỉnh được tiling, offset, góc xoay UV;
   texture tự sinh (noise, voronoi, gạch, caro).
+- **Node vật liệu:** node editor giống Shader Editor của Blender: kéo dây giữa các socket, Shift + A để thêm node, thả
+  file ảnh vào để tạo node Image Texture. Mỗi vật liệu dùng node được sinh thành một shader GLSL riêng (giống EEVEE).
 - **Hạt:** nguồn phát là một object trong scene; chỉnh tốc độ phát, tuổi thọ, trọng lực, gió, màu và kích thước theo tuổi;
   va chạm sàn; có mẫu lửa, khói, tia lửa, tuyết.
 - **Hậu kỳ:** HDR, tone mapping (ACES, AgX, Reinhard), bloom, SSAO, FXAA, depth of field, motion blur.
@@ -65,5 +67,26 @@ Cần JDK 21. Gradle tự tìm JDK đã cài (JAVA_HOME, `/usr/lib/jvm`, `~/.jdk
 | Nhìn vào vùng chọn | **F** |
 
 Thêm object bằng menu **Add** (hình cơ bản, đèn, nguồn hạt); thuộc tính nằm ở các tab *Object*, *World*, *Render* bên phải.
+
+### Node editor
+
+Nút **Nodes** trên thanh công cụ mở node editor bên dưới viewport; nó hiện vật liệu của mesh đang chọn. Bấm **Use Nodes**
+(trong node editor hoặc ở tab *Object*) để đổi vật liệu thành một node Principled BSDF kèm các node Image Texture; nhìn
+vẫn y như trước. Trong lúc dùng node, bảng thuộc tính chỉ còn alpha mode, alpha cutoff và double-sided. Bỏ chọn
+**Use Nodes** thì vật liệu quay về các giá trị cũ (Ctrl + Z lấy lại node).
+
+Khi chuột nằm trên node editor, phím tắt là của node editor (X xoá node chứ không xoá object):
+
+| Thao tác | Phím / chuột |
+| --- | --- |
+| Chọn node | Click trái; Shift + click để chọn thêm / bỏ chọn; kéo trên chỗ trống để chọn theo khung; **A** chọn tất cả |
+| Di chuyển node | Kéo bằng chuột trái, hoặc **G** rồi rê chuột: click trái hoặc Enter để đặt, click phải hoặc Esc để huỷ |
+| Nối dây | Kéo từ socket ra (bên phải) tới socket vào (bên trái); kéo đầu dây đang cắm ở socket vào để chuyển hoặc rút dây |
+| Cắt dây | Ctrl + kéo chuột phải cắt ngang dây |
+| Thêm node | Shift + A, hoặc click phải vào chỗ trống |
+| Nhân bản / xoá | Shift + D / X hoặc Del |
+| Kéo ngang / zoom | Kéo chuột giữa / lăn chuột |
+| Nhìn toàn bộ | Home |
+| Thêm ảnh | Thả file ảnh từ trình quản lý file vào node editor |
 
 Chi tiết về luồng render, thread và cách mở rộng: [docs/RENDER_ARCHITECTURE.md](docs/RENDER_ARCHITECTURE.md).

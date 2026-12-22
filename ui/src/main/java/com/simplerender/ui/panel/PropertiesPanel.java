@@ -14,8 +14,9 @@ public final class PropertiesPanel {
     private final WorldProperties worldTab;
     private final RenderProperties renderTab;
 
-    public PropertiesPanel(Document document, Executor executor, StatusBar status) {
-        objectTab = new ObjectProperties(document, executor, status);
+    /** @param openNodes shows the node editor, for the material's "Use Nodes" */
+    public PropertiesPanel(Document document, Executor executor, StatusBar status, Runnable openNodes) {
+        objectTab = new ObjectProperties(document, executor, status, openNodes);
         worldTab = new WorldProperties(document, executor, status);
         renderTab = new RenderProperties(document);
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);

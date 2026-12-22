@@ -1,5 +1,6 @@
 package com.simplerender.asset;
 
+import com.simplerender.asset.node.NodeGraph;
 import com.simplerender.math.Vector3f;
 import java.util.EnumMap;
 import java.util.Locale;
@@ -22,6 +23,10 @@ import java.util.function.Consumer;
  * @param occlusionStrength 0 = ignore the occlusion map, 1 = full effect
  * @param alphaCutoff       {@link AlphaMode#MASK}: parts with less opacity than this are cut out
  * @param doubleSided       also show the back of the triangles
+ * @param nodes             the material's node graph, or {@code null} to use the values and textures above.
+ *                          With a graph the renderer draws what the graph's Material Output gets and ignores
+ *                          everything above except alphaMode, alphaCutoff and doubleSided, which still apply.
+ *                          The values stay, so switching nodes off brings the plain material back.
  */
 public record MaterialData(
         Vector3f baseColor,
@@ -35,12 +40,13 @@ public record MaterialData(
         AlphaMode alphaMode,
         float alphaCutoff,
         boolean doubleSided,
-        Map<TextureMap, TextureSlot> textures) {
+        Map<TextureMap, TextureSlot> textures,
+        NodeGraph nodes) {
 
     /** Plain light grey, half rough, not metallic, no textures. */
     public static final MaterialData DEFAULT = new MaterialData(
             new Vector3f(0.8f, 0.8f, 0.8f), 1.0f, 0.0f, 0.5f, Vector3f.ONE, 0.0f, 1.0f, 1.0f,
-            AlphaMode.OPAQUE, 0.5f, true, Map.of());
+            AlphaMode.OPAQUE, 0.5f, true, Map.of(), null);
 
     /** How the material's opacity is used (same meaning as glTF {@code alphaMode}). */
     public enum AlphaMode {
@@ -78,7 +84,7 @@ public record MaterialData(
         change.accept(draft);
         return new MaterialData(draft.baseColor, draft.opacity, draft.metallic, draft.roughness, draft.emissiveColor,
                 draft.emissiveStrength, draft.normalStrength, draft.occlusionStrength, draft.alphaMode,
-                draft.alphaCutoff, draft.doubleSided, draft.textures);
+                draft.alphaCutoff, draft.doubleSided, draft.textures, draft.nodes);
     }
 
     /** Copy with one texture replaced, or removed if {@code slot} is {@code null}. */
@@ -106,6 +112,7 @@ public record MaterialData(
         public float alphaCutoff;
         public boolean doubleSided;
         public final Map<TextureMap, TextureSlot> textures = new EnumMap<>(TextureMap.class);
+        public NodeGraph nodes;
 
         private Draft(MaterialData m) {
             baseColor = m.baseColor;
@@ -120,6 +127,7 @@ public record MaterialData(
             alphaCutoff = m.alphaCutoff;
             doubleSided = m.doubleSided;
             textures.putAll(m.textures);
+            nodes = m.nodes;
         }
     }
 }

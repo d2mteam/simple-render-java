@@ -1,12 +1,7 @@
 // Reads the material of the current fragment. Include this in a fragment shader that is used
 // with mesh.vert; the uniforms are set by MaterialBinder.
 
-in vec3 vWorldPosition;
-in vec3 vNormal;
-in vec3 vTangent;   // towards the right side of the image (growing U of UV set 0)
-in vec3 vBitangent; // towards the top of the image (shrinking V)
-in vec2 vUv0;
-in vec2 vUv1;
+#include "surface.glsl"
 
 // Same order as the Java enum TextureMap.
 const int MAP_BASE_COLOR = 0;
@@ -34,19 +29,6 @@ uniform float uNormalStrength;
 uniform float uOcclusionStrength;
 uniform int uAlphaMode; // 0 = OPAQUE, 1 = MASK, 2 = BLEND
 uniform float uAlphaCutoff;
-
-/** The material at one point, with all textures applied. Colours are linear. */
-struct Surface {
-    vec3 position;   // world space
-    vec3 normal;     // world space, unit length, bent by the normal map, on the side of the triangle we see
-    vec3 faceNormal; // the same without the normal map
-    vec3 baseColor;
-    float opacity;
-    float metallic;
-    float roughness;
-    float occlusion; // 1 = open, 0 = fully occluded
-    vec3 emission;
-};
 
 vec2 mapUv(int map) {
     vec3 uv = vec3(uMapUvSet[map] == 1 ? vUv1 : vUv0, 1.0);

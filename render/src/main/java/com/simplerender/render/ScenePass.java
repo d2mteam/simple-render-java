@@ -11,6 +11,7 @@ import com.simplerender.scene.SceneSnapshot.MeshItem;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.Consumer;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.slf4j.Logger;
@@ -28,6 +29,7 @@ final class ScenePass implements AutoCloseable {
 
     private final GpuResourceCache resources;
     private final MaterialBinder materials;
+    private final NodeMaterials nodeMaterials;
     private final FrustumCuller culler = new FrustumCuller();
     private final ShadowMaps shadows;
     private final EnvironmentPass environment = new EnvironmentPass();
@@ -37,7 +39,8 @@ final class ScenePass implements AutoCloseable {
     ScenePass(GpuResourceCache resources, String shaderName) {
         this.resources = resources;
         this.materials = new MaterialBinder(resources);
-        this.shadows = new ShadowMaps(resources, materials);
+        this.nodeMaterials = new NodeMaterials(resources);
+        this.shadows = new ShadowMaps(resources, materials, nodeMaterials);
         setShader(shaderName);
     }
 
@@ -68,6 +71,10 @@ final class ScenePass implements AutoCloseable {
         MaterialBinder.assignTextureUnits(shader);
         ShadowMaps.assignTextureUnits(shader);
         EnvironmentPass.assignTextureUnits(shader);
+        nodeMaterials.setSceneShader(resolved + ".frag", program -> {
+            ShadowMaps.assignTextureUnits(program);
+            EnvironmentPass.assignTextureUnits(program);
+        });
     }
 
     void render(SceneSnapshot scene, RenderTarget target) {
@@ -87,12 +94,18 @@ final class ScenePass implements AutoCloseable {
         environment.drawBackground(scene.environment(), camera, target.aspectRatio());
 
         culler.update(viewProjection);
+        // Every program that draws in this pass, the plain one and those of node materials, needs these.
+        Consumer<ShaderProgram> frameUniforms = program -> {
+            program.setMat4("uViewProjection", viewProjection);
+            program.setVec3("uCameraPosition", camera.position());
+            program.setVec3("uNodeCameraPosition", camera.position());
+            LightUniforms.set(program, scene.lights(), shadows);
+            shadows.bind(program, camera);
+            environment.bind(program, scene.environment());
+        };
         shader.use();
-        shader.setMat4("uViewProjection", viewProjection);
-        shader.setVec3("uCameraPosition", camera.position());
-        LightUniforms.set(shader, scene.lights(), shadows);
-        shadows.bind(shader, camera);
-        environment.bind(shader, scene.environment());
+        frameUniforms.accept(shader);
+        nodeMaterials.beginPass(NodeMaterials.Pass.SCENE, frameUniforms);
 
         // Opaque (and alpha-masked) objects first, in scene order. Then transparent objects from
         // far to near, so each one blends over whatever is already behind it.
@@ -125,6 +138,7 @@ final class ScenePass implements AutoCloseable {
         GL11.glFrontFace(GL11.GL_CCW);
         GL11.glDepthMask(true);
         MaterialBinder.unbind();
+        nodeMaterials.unbind();
         ShadowMaps.unbind();
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
     }
@@ -139,9 +153,21 @@ final class ScenePass implements AutoCloseable {
             GL11.glEnable(GL11.GL_CULL_FACE);
             GL11.glCullFace(culled);
         }
-        shader.setMat4("uModel", item.modelMatrix());
-        materials.bind(shader, item.material());
+        ShaderProgram program = nodeMaterials.program(item.material()); // null: no graph, or it does not compile
+        if (program == null) {
+            program = shader;
+            program.use();
+            materials.bind(program, item.material());
+        } else {
+            nodeMaterials.bind(program, item.material());
+        }
+        program.setMat4("uModel", item.modelMatrix());
         resources.mesh(item.mesh()).draw();
+    }
+
+    /** Called once at the end of every frame, on the render thread. */
+    void endFrame() {
+        nodeMaterials.endFrame();
     }
 
     private static boolean isMirrored(float[] m) {
@@ -159,6 +185,7 @@ final class ScenePass implements AutoCloseable {
     @Override
     public void close() {
         shader.close();
+        nodeMaterials.close();
         shadows.close();
         environment.close();
     }
