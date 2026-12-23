@@ -37,6 +37,8 @@ class ObjModelImporterTest {
                 map_Bump -bm 0.5 missing.png
                 newmtl plain
                 Ks 0 0 0
+                Pc 0.5
+                anisor 0.25
                 """);
         Files.writeString(dir.resolve("model.obj"), """
                 mtllib my materials.mtl
@@ -68,7 +70,10 @@ class ObjModelImporterTest {
         TextureSlot color = wall.texture(TextureMap.BASE_COLOR).orElseThrow();
         assertEquals(3.0f, color.uvTransform().tilingV());
         assertTrue(wall.texture(TextureMap.NORMAL).isEmpty(), "a missing image is only a warning");
-        assertEquals(1.0f, model.primitives().get(1).materialData().roughness());
+        MaterialData plain = model.primitives().get(1).materialData();
+        assertEquals(1.0f, plain.roughness());
+        assertEquals(0.5f, plain.clearcoat());
+        assertEquals(90.0f, plain.anisotropicRotation());
     }
 
     @Test

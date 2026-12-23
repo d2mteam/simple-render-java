@@ -9,30 +9,53 @@ import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
- * A PBR (metallic-roughness) material. Immutable; {@link #with} makes a changed copy.
+ * The material of a surface: the values of Disney's principled BRDF (Burley 2012), its textures, and how
+ * it glows and lets light through. Immutable; {@link #with} makes a changed copy. {@link MaterialPreset}
+ * has ready-made ones.
  *
  * <p>Each value is multiplied by the matching texture, if there is one, so a value of 1 (or
  * white) shows the texture unchanged. Colours are linear.
  *
- * @param opacity           1 = solid, 0 = invisible; only used by {@link AlphaMode#MASK} and
- *                          {@link AlphaMode#BLEND}
- * @param metallic          0 = plastic, wood, stone...; 1 = bare metal
- * @param roughness         0 = mirror, 1 = matt
- * @param emissiveStrength  brightness of the light the surface gives off itself
- * @param normalStrength    how strongly the normal map bends the surface, 1 = as authored
- * @param occlusionStrength 0 = ignore the occlusion map, 1 = full effect
- * @param alphaCutoff       {@link AlphaMode#MASK}: parts with less opacity than this are cut out
- * @param doubleSided       also show the back of the triangles
- * @param nodes             the material's node graph, or {@code null} to use the values and textures above.
- *                          With a graph the renderer draws what the graph's Material Output gets and ignores
- *                          everything above except alphaMode, alphaCutoff and doubleSided, which still apply.
- *                          The values stay, so switching nodes off brings the plain material back.
+ * @param opacity             1 = solid, 0 = invisible; only used by {@link AlphaMode#MASK} and
+ *                            {@link AlphaMode#BLEND}
+ * @param metallic            0 = plastic, wood, stone...; 1 = bare metal
+ * @param roughness           0 = mirror, 1 = matt
+ * @param specular            how much a non-metal reflects seen from straight above: 0 = nothing, 0.5 = 4 % as
+ *                            plastic and most other things do, 1 = 8 %
+ * @param specularTint        non-metals: 0 = white reflections, 1 = in the hue of the base colour, like silk
+ * @param subsurface          0 = hard, 1 = light spreads under the surface and softens the shading: wax, skin
+ * @param anisotropic         0 = round highlights, 1 = long ones, as on brushed metal and satin
+ * @param anisotropicRotation the way the highlights are long, in degrees counter-clockwise from the right side
+ *                            of the image; brushing runs across it
+ * @param sheen               0 to 1: glow of the fine fibres of cloth where the surface turns away
+ * @param sheenRoughness      0.1 = only a thin edge glows, 1 = nearly all of the surface
+ * @param clearcoat           0 to 1: a clear layer on top, like lacquer; the normal map does not bend it
+ * @param clearcoatRoughness  0 = mirror, 1 = matt, for the clear layer
+ * @param emissiveStrength    brightness of the light the surface gives off itself
+ * @param normalStrength      how strongly the normal map bends the surface, 1 = as authored
+ * @param occlusionStrength   0 = ignore the occlusion map, 1 = full effect
+ * @param alphaCutoff         {@link AlphaMode#MASK}: parts with less opacity than this are cut out
+ * @param doubleSided         also show the back of the triangles
+ * @param nodes               the material's node graph, or {@code null} to use the values and textures above.
+ *                            With a graph the renderer draws what the graph's Material Output gets and ignores
+ *                            everything above except alphaMode, alphaCutoff and doubleSided, which still apply.
+ *                            The values stay, so switching nodes off brings the plain material back.
  */
 public record MaterialData(
         Vector3f baseColor,
         float opacity,
         float metallic,
         float roughness,
+        float specular,
+        float specularTint,
+        float subsurface,
+        float anisotropic,
+        float anisotropicRotation,
+        float sheen,
+        Vector3f sheenColor,
+        float sheenRoughness,
+        float clearcoat,
+        float clearcoatRoughness,
         Vector3f emissiveColor,
         float emissiveStrength,
         float normalStrength,
@@ -45,7 +68,8 @@ public record MaterialData(
 
     /** Plain light grey, half rough, not metallic, no textures. */
     public static final MaterialData DEFAULT = new MaterialData(
-            new Vector3f(0.8f, 0.8f, 0.8f), 1.0f, 0.0f, 0.5f, Vector3f.ONE, 0.0f, 1.0f, 1.0f,
+            new Vector3f(0.8f, 0.8f, 0.8f), 1.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, Vector3f.ONE, 0.5f, 0.0f, 0.03f, Vector3f.ONE, 0.0f, 1.0f, 1.0f,
             AlphaMode.OPAQUE, 0.5f, true, Map.of(), null);
 
     /** How the material's opacity is used (same meaning as glTF {@code alphaMode}). */
@@ -82,9 +106,11 @@ public record MaterialData(
     public MaterialData with(Consumer<Draft> change) {
         Draft draft = new Draft(this);
         change.accept(draft);
-        return new MaterialData(draft.baseColor, draft.opacity, draft.metallic, draft.roughness, draft.emissiveColor,
-                draft.emissiveStrength, draft.normalStrength, draft.occlusionStrength, draft.alphaMode,
-                draft.alphaCutoff, draft.doubleSided, draft.textures, draft.nodes);
+        return new MaterialData(draft.baseColor, draft.opacity, draft.metallic, draft.roughness, draft.specular,
+                draft.specularTint, draft.subsurface, draft.anisotropic, draft.anisotropicRotation, draft.sheen,
+                draft.sheenColor, draft.sheenRoughness, draft.clearcoat, draft.clearcoatRoughness,
+                draft.emissiveColor, draft.emissiveStrength, draft.normalStrength, draft.occlusionStrength,
+                draft.alphaMode, draft.alphaCutoff, draft.doubleSided, draft.textures, draft.nodes);
     }
 
     /** Copy with one texture replaced, or removed if {@code slot} is {@code null}. */
@@ -104,6 +130,16 @@ public record MaterialData(
         public float opacity;
         public float metallic;
         public float roughness;
+        public float specular;
+        public float specularTint;
+        public float subsurface;
+        public float anisotropic;
+        public float anisotropicRotation;
+        public float sheen;
+        public Vector3f sheenColor;
+        public float sheenRoughness;
+        public float clearcoat;
+        public float clearcoatRoughness;
         public Vector3f emissiveColor;
         public float emissiveStrength;
         public float normalStrength;
@@ -119,6 +155,16 @@ public record MaterialData(
             opacity = m.opacity;
             metallic = m.metallic;
             roughness = m.roughness;
+            specular = m.specular;
+            specularTint = m.specularTint;
+            subsurface = m.subsurface;
+            anisotropic = m.anisotropic;
+            anisotropicRotation = m.anisotropicRotation;
+            sheen = m.sheen;
+            sheenColor = m.sheenColor;
+            sheenRoughness = m.sheenRoughness;
+            clearcoat = m.clearcoat;
+            clearcoatRoughness = m.clearcoatRoughness;
             emissiveColor = m.emissiveColor;
             emissiveStrength = m.emissiveStrength;
             normalStrength = m.normalStrength;

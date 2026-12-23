@@ -60,13 +60,19 @@ public enum NodeType {
     // ---- Shader ------------------------------------------------------------------------------------------
 
     /**
-     * The renderer's PBR surface, the same as a material without nodes. Alpha is used as the material's
-     * Transparency setting says (ignored when opaque). Emission gives off Emission Color × Emission Strength.
-     * Occlusion (not in Blender): 1 = open, 0 = no light from the environment, like an occlusion map.
+     * Disney's principled BRDF, the same as a material without nodes; {@code MaterialData} explains the values.
+     * Alpha is used as the material's Transparency setting says (ignored when opaque). Anisotropic Rotation is
+     * in degrees (in Blender: in turns). The clearcoat ignores what is linked into Normal. Emission gives off
+     * Emission Color × Emission Strength. Occlusion (not in Blender): 1 = open, 0 = no light from the
+     * environment, like an occlusion map.
      */
     PRINCIPLED_BSDF("Principled BSDF", NodeCategory.SHADER, 240,
             List.of(color("Base Color", 0.8f, 0.8f, 0.8f), number("Metallic", 0, 0, 1), number("Roughness", 0.5f, 0, 1),
-                    number("Alpha", 1, 0, 1), implicit("Normal", NORMAL), color("Emission Color", 1, 1, 1),
+                    number("Alpha", 1, 0, 1), implicit("Normal", NORMAL), number("Subsurface", 0, 0, 1),
+                    number("Specular", 0.5f, 0, 1), number("Specular Tint", 0, 0, 1), number("Anisotropic", 0, 0, 1),
+                    number("Anisotropic Rotation", 0, -180, 180), number("Sheen", 0, 0, 1),
+                    number("Sheen Roughness", 0.5f, 0, 1), color("Sheen Tint", 1, 1, 1), number("Clearcoat", 0, 0, 1),
+                    number("Clearcoat Roughness", 0.03f, 0, 1), color("Emission Color", 1, 1, 1),
                     number("Emission Strength", 0, 0, Float.POSITIVE_INFINITY), number("Occlusion", 1, 0, 1)),
             List.of(out("BSDF", SHADER)), List.of()),
     /** A matt surface: Principled with this base colour, metallic 0 and roughness 1. */

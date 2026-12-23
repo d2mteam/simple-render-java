@@ -20,7 +20,7 @@ app ──► ui ──► engine ──► render ──► core
 
 | Module | Nội dung chính | Được dùng |
 | --- | --- | --- |
-| `core` | `math` (`Vector3f`, `Matrix4f`, `Rotations`, `Ray`), `asset` (`MeshData`, `MaterialData`, `TextureData`, `ProceduralTexture`, `HdrImage`, `PrimitiveMeshes`), `asset.node` (`NodeGraph`, `ShaderNode`, `NodeType`, `MaterialNodes`), `particle` (`EmitterSettings`, `ParticleSystem`), `scene` (`Scene`, `SceneObject`, `Light`, `Environment`, `Camera`, `Picker`, `PostProcessSettings`) | slf4j |
+| `core` | `math` (`Vector3f`, `Matrix4f`, `Rotations`, `Ray`), `asset` (`MeshData`, `MaterialData`, `MaterialPreset`, `TextureData`, `ProceduralTexture`, `HdrImage`, `PrimitiveMeshes`), `asset.node` (`NodeGraph`, `ShaderNode`, `NodeType`, `MaterialNodes`), `particle` (`EmitterSettings`, `ParticleSystem`), `scene` (`Scene`, `SceneObject`, `Light`, `Environment`, `Camera`, `Picker`, `PostProcessSettings`) | slf4j |
 | `render` | `Renderer` và các pass, `render.gl` (wrapper OpenGL mỏng), `render.nodes` (sinh GLSL từ node), shader GLSL | `core`, LWJGL |
 | `engine` | `Engine`, `EngineHost`, `EngineConfig`, `CapturedImage` | `core`; `render` chỉ là `implementation` nên UI không thấy |
 | `importer` | `ModelImporters` (chọn importer theo đuôi file), `ModelImporter`, `importer.obj`, `importer.gltf` | `core`, gson, GraalJS + GraalWasm (giải nén Draco) |
@@ -61,7 +61,8 @@ Vòng lặp nằm trong `Engine.runLoop()` trên thread `render-thread`:
 ```
 
 Trong `ScenePass`, object đục (`OPAQUE`, `MASK`) được vẽ trước theo thứ tự trong scene. Object trong suốt (`BLEND`) vẽ sau,
-sắp từ xa tới gần camera, không ghi depth, dùng alpha premultiplied để kính vẫn giữ được phản chiếu.
+sắp từ xa tới gần camera, không ghi depth, dùng alpha premultiplied để kính vẫn giữ được phản chiếu. Phần ánh sáng mà
+kính phản chiếu thì không đi xuyên qua nó, nên rìa kính đục hơn ở giữa.
 `doubleSided = false` thì bỏ mặt sau, kể cả khi object bị lật bằng scale âm.
 
 ## 5. Thread
@@ -107,7 +108,8 @@ Các pass toàn màn hình dùng chương trình shader riêng nên có thể d�
 
 ## 7. Ánh sáng và môi trường
 
-- Shading: GGX, Smith height-correlated, Fresnel Schlick, diffuse Lambert (`pbr.frag`, `lighting.glsl`); tối đa 16 đèn.
+- Bề mặt phản chiếu ánh sáng theo Disney principled BRDF (`principled.glsl`, xem mục 8). `lighting.glsl` cộng ánh sáng
+  trực tiếp của các đèn (tối đa 16), `environment.glsl` cộng ánh sáng gián tiếp, `pbr.frag` ghép lại thành màu của pixel.
 - `intensity` của đèn là độ sáng mà một bề mặt trắng, nhám, quay thẳng về phía đèn hiển thị (trước tone mapping).
   SUN: độ sáng đó ở mọi nơi. POINT, SPOT: độ sáng đó ở khoảng cách 1 m, giảm theo 1/d², về 0 mượt tại `range`.
   AREA (hình chữ nhật trên mặt XZ cục bộ): nhìn từ xa thì như POINT; đèn càng lớn thì bóng càng mềm.
@@ -119,12 +121,32 @@ Các pass toàn màn hình dùng chương trình shader riêng nên có thể d�
 
 ## 8. Vật liệu và texture
 
-- `MaterialData` (PBR metallic-roughness): mỗi giá trị được nhân với texture tương ứng nếu có, nên giá trị 1 (hoặc màu
-  trắng) giữ nguyên texture.
+- `MaterialData` là các giá trị của Disney principled BRDF (Burley 2012). Mỗi giá trị được nhân với texture tương ứng nếu
+  có, nên giá trị 1 (hoặc màu trắng) giữ nguyên texture.
+
+  | Giá trị | Ý nghĩa | Ví dụ |
+  | --- | --- | --- |
+  | `metallic`, `roughness` | 0 = phi kim, 1 = kim loại; 0 = gương, 1 = nhám | nhựa, kim loại |
+  | `specular`, `specularTint` | Phi kim phản chiếu bao nhiêu khi nhìn thẳng (0,5 = 4 %, 1 = 8 %); phản chiếu ngả theo màu nền bao nhiêu | vải (thấp), lụa (cao) |
+  | `subsurface` | Ánh sáng lan dưới bề mặt, làm mềm chỗ chuyển sáng tối | sáp |
+  | `anisotropic`, `anisotropicRotation` | Highlight kéo dài theo một hướng | thép xước, lụa |
+  | `sheen`, `sheenColor`, `sheenRoughness` | Sợi nhỏ bắt sáng ở rìa | nhung, len |
+  | `clearcoat`, `clearcoatRoughness` | Lớp trong suốt phủ ngoài; normal map không làm nó gồ ghề | sơn xe, gỗ sơn bóng, gốm |
+
+- `principled.glsl` khác bài báo của Disney ở hai lớp ngoài, vốn làm theo glTF và Blender 4: sheen dùng công thức vi sợi
+  "Charlie", vì sheen của bài báo quá yếu để thấy được trên nhung; clearcoat mạnh như sơn thật, không phải một phần tư.
+  Lớp ngoài phản chiếu bao nhiêu thì các lớp trong nhận ít đi bấy nhiêu.
+- Mỗi scene shader được biên dịch thành hai bản. Vật liệu có `subsurface`, `anisotropic`, `sheen` và `clearcoat` đều bằng
+  0 (`MaterialBinder.isSimple`) dùng bản `SIMPLE_MATERIAL`, trong đó trình biên dịch GLSL bỏ hẳn phần tính bốn thứ này.
+  Ví dụ Sponza với 5 đèn ở 1920 x 1080, trên GPU tích hợp, mất khoảng 33 ms mỗi frame với bản này, và 42–50 ms nếu mọi
+  vật liệu cần bản đầy đủ.
+- `MaterialPreset` là các vật liệu mẫu, chia nhóm PLASTIC, METAL, FABRIC, OTHER. Mẫu nào có hoa văn thì tự sinh texture,
+  không cần file ảnh.
 - Mỗi `TextureSlot` có UV set (0 hoặc 1), `UvTransform` (offset, tiling, góc xoay giống `KHR_texture_transform`) và kênh
   (R, G, B, A) cho các map một giá trị.
-- `ProceduralTexture` sinh ảnh lặp liền mạch ngay trên CPU: NOISE, VORONOI, BRICK, CHECKER. Dùng cho slot `NORMAL` thì độ
-  sáng của hoa văn được coi là độ cao và được đổi thành normal map.
+- `ProceduralTexture` sinh ảnh lặp liền mạch ngay trên CPU: NOISE, VORONOI, BRICK, CHECKER, WEAVE (vải dệt: `detail` là số
+  sợi mà một sợi dọc đi qua phía trên trước khi luồn xuống, 1 = dệt trơn, 3 = denim). Dùng cho slot `NORMAL` thì độ sáng
+  của hoa văn được coi là độ cao và được đổi thành normal map; riêng BRICK và WEAVE có hình khối thật của viên gạch, sợi vải.
 
 ### Vật liệu node
 
@@ -140,10 +162,12 @@ Các pass toàn màn hình dùng chương trình shader riêng nên có thể d�
   `pbr.frag` và `shadow_cutout.frag` không phải đổi. Các hàm dùng chung nằm trong `shaders/nodes/`.
 - GLSL chỉ phụ thuộc cấu trúc của graph (loại node, dây, lựa chọn, có ảnh hay không, số stop của Color Ramp); các con số
   nằm trong `uniform vec4 uNodeConstants[]`. Nhờ vậy kéo slider không phải biên dịch lại; chỉ thêm node hay nối dây mới
-  phải biên dịch (khoảng 30–50 ms, trên render thread). Shader được cache theo text GLSL. Shader nào không biên dịch
-  được thì bị ghi log một lần, và mesh được vẽ bằng vật liệu thường.
+  phải biên dịch (khoảng 30–50 ms, trên render thread). Ngoại lệ là số 0 ở Subsurface, Anisotropic, Sheen và Clearcoat của
+  Principled BSDF: nó được ghi thẳng vào GLSL để bỏ phần tính tốn đó, nên kéo khỏi 0 thì biên dịch lại một lần. Shader
+  được cache theo text GLSL. Shader nào không biên dịch được thì bị ghi log một lần, và mesh được vẽ bằng vật liệu thường.
 - `MaterialNodes.fromMaterial` (nút *Use Nodes*) dựng graph cho kết quả giống hệt vật liệu thường: mỗi texture thành một
-  Image Texture (thêm Mapping khi có `UvTransform`, UV Map khi dùng UV set 1), các hệ số thành Math hay Mix Color.
+  Image Texture (thêm Mapping khi có `UvTransform`, UV Map khi dùng UV set 1), các hệ số thành Math hay Mix Color. Nó
+  cũng nhận texture cho những giá trị mà vật liệu thường không có slot (sheen, clearcoat, ...); importer glTF dùng cách này.
 
 ## 9. Hạt
 
@@ -160,15 +184,22 @@ nó ghi log và ném `ModelImportException` có tên file kèm lý do, rồi edi
 
 | Importer | Đọc được |
 | --- | --- |
-| `importer.obj` | OBJ: nhiều object / group / `usemtl`, n-gon (kể cả đa giác lõm), chỉ số âm, tự sinh normal và UV khi thiếu; MTL: các giá trị Phong được đổi sang PBR, các map kèm tuỳ chọn `-s -o -bm` |
-| `importer.gltf` | glTF / GLB: cây node, accessor sparse, Draco, vật liệu PBR, `KHR_texture_transform`, `KHR_materials_emissive_strength`, `KHR_materials_unlit` |
+| `importer.obj` | OBJ: nhiều object / group / `usemtl`, n-gon (kể cả đa giác lõm), chỉ số âm, tự sinh normal và UV khi thiếu; MTL: các giá trị Phong được đổi sang PBR, các giá trị PBR `Pr Pm Ps Pc Pcr aniso anisor`, các map kèm tuỳ chọn `-s -o -bm` |
+| `importer.gltf` | glTF / GLB: cây node, accessor sparse, Draco, vật liệu PBR, `KHR_texture_transform`, `KHR_materials_` + `emissive_strength`, `unlit`, `ior`, `specular`, `sheen`, `clearcoat`, `anisotropy` |
 
-Chưa hỗ trợ: animation, skinning, morph target.
+Vật liệu glTF có texture riêng cho specular, sheen, clearcoat hay anisotropy thì được nạp thành vật liệu node.
+
+Chưa hỗ trợ: animation, skinning, morph target. Về vật liệu glTF: transmission (kính trong suốt hiện thành đục), normal map
+riêng của clearcoat, màu phản chiếu khác màu nền (chỉ giữ độ sáng của `specularColorFactor`, bỏ `specularColorTexture`),
+và phi kim phản chiếu hơn 8 %.
 
 ## 11. Mở rộng
 
 - **Thêm scene shader:** tạo `shaders/<tên>.frag` (dùng chung `mesh.vert`, `#include "material.glsl"`), thêm tên vào
   `ShaderLibrary.SCENE_SHADERS`; nó tự xuất hiện trong ô chọn view mode của UI.
+- **Thêm vật liệu mẫu:** thêm một hằng vào `MaterialPreset` và một nhánh trong `material()`; nó tự có trong menu *Preset*.
+- **Thêm hoa văn tự sinh:** thêm một `ProceduralTexture.Kind` (trình biên dịch chỉ ra các `switch` còn thiếu), viết nó
+  trong `ProceduralPattern`, rồi thêm tên vào `TextureEditor.Source`.
 - **Thêm hiệu ứng hậu kỳ:** thêm field vào `PostProcessSettings` (và vào `copy()`, test sẽ báo nếu quên), xử lý trong
   `PostProcessPass` hoặc một pass mới, thêm control trong `ui/panel/RenderProperties`.
 - **Thêm pass:** tạo class `XxxPass` trong `render` (có `render(...)` và `close()`), gọi nó trong `Renderer.render()`.
@@ -183,7 +214,9 @@ Chưa hỗ trợ: animation, skinning, morph target.
 ## 12. Kiểm thử
 
 - `./gradlew test`: một số test nhỏ cho phần dễ sai: phép tính ma trận và góc xoay, picking, undo, mô phỏng hạt, đọc file
-  `.hdr`, importer OBJ và glTF, graph node và việc sửa graph trong editor. Ngoài ra có vài test render thật (dùng `TestRenderer`), lưu ảnh vào `render/build/renders/`;
-  `NodeMaterialsTest` kiểm tra vật liệu sau *Use Nodes* cho ảnh giống vật liệu thường (sai khác trung bình dưới 1/255).
+  `.hdr`, importer OBJ và glTF, graph node và việc sửa graph trong editor. Ngoài ra có vài test render thật (dùng
+  `TestRenderer`), lưu ảnh vào `render/build/renders/`; `NodeMaterialsTest` kiểm tra vật liệu sau *Use Nodes* cho ảnh giống
+  vật liệu thường (sai khác trung bình dưới 1/255); `MaterialPresetsTest` vẽ mọi vật liệu mẫu (`material-presets.png`) và
+  kiểm tra rằng trong một căn phòng trắng không mẫu nào sáng hơn tường, tức là không phản chiếu nhiều hơn ánh sáng nhận được.
 - Smoke test app thật: `./gradlew run --args="--model test.obj --max-frames 300"` sẽ tự thoát sau 300 frame;
   `--export out.png` lưu ảnh để xem.

@@ -30,7 +30,7 @@ import javafx.stage.FileChooser;
  */
 final class TextureEditor {
     private enum Source {
-        NONE, IMAGE, NOISE, VORONOI, BRICK, CHECKER
+        NONE, IMAGE, NOISE, VORONOI, BRICK, CHECKER, WEAVE
     }
 
     private static final List<TextureMap> SINGLE_CHANNEL =
@@ -112,10 +112,13 @@ final class TextureEditor {
         pattern.number("Scale", 0.1, 1, 256, 0, p -> p.scale(), (p, n) -> p.with(d -> d.scale = (int) n));
         pattern.number("Octaves", 0.05, 1, 8, 0, p -> p.detail(), (p, n) -> p.with(d -> d.detail = (int) n))
                 .showIf(p -> p.kind() == ProceduralTexture.Kind.NOISE);
+        pattern.number("Threads over", 0.05, 1, 8, 0, p -> p.detail(), (p, n) -> p.with(d -> d.detail = (int) n))
+                .showIf(p -> p.kind() == ProceduralTexture.Kind.WEAVE);
         pattern.slider("Gap", 0.0, 0.5, p -> p.gap(), (p, n) -> p.with(d -> d.gap = (float) n))
                 .showIf(p -> p.kind() == ProceduralTexture.Kind.BRICK || p.kind() == ProceduralTexture.Kind.VORONOI);
         pattern.slider("Randomness", 0.0, 1.0, p -> p.randomness(), (p, n) -> p.with(d -> d.randomness = (float) n))
-                .showIf(p -> p.kind() == ProceduralTexture.Kind.BRICK || p.kind() == ProceduralTexture.Kind.VORONOI);
+                .showIf(p -> p.kind() == ProceduralTexture.Kind.BRICK || p.kind() == ProceduralTexture.Kind.VORONOI
+                        || p.kind() == ProceduralTexture.Kind.WEAVE);
         pattern.number("Seed", 0.1, 0, 9999, 0, p -> p.seed(), (p, n) -> p.with(d -> d.seed = (int) n));
         pattern.choice("Resolution", RESOLUTIONS, p -> p.resolution(), (p, n) -> p.with(d -> d.resolution = n));
     }
@@ -162,7 +165,7 @@ final class TextureEditor {
     /** Makes the picture of {@code settings} in the background and puts it into the material. */
     private void generate(ProceduralTexture settings) {
         requested = settings;
-        runner.submit(() -> settings.generate(map.colorSpace()), data -> {
+        runner.submit(() -> TextureSlot.generated(settings, map).texture(), data -> {
             requested = null;
             put(data, settings);
         });

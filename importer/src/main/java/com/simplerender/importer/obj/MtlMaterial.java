@@ -21,12 +21,17 @@ final class MtlMaterial {
     Float opacity;
     Float pr;
     Float pm;
+    float ps;
+    float pc;
+    Float pcr;
+    float aniso;
+    float anisor; // in turns
     final Map<TextureMap, MtlMap> maps = new EnumMap<>(TextureMap.class);
 
     /**
      * The old shininess {@code Ns} (0 to 1000) becomes roughness like in Blender's importer:
      * 1000 is a mirror, 0 is rough. A material without any specular colour is matte. {@code Pr} and
-     * {@code Pm} are the PBR values and win over this.
+     * {@code Pm} are the PBR values and win over this; the others are sheen, clearcoat and anisotropic.
      */
     MaterialData toMaterialData(Path mtlFile, ObjTextures textures) {
         boolean cutout = maps.containsKey(TextureMap.ALPHA);
@@ -47,6 +52,13 @@ final class MtlMaterial {
             } else if (ns != null) {
                 m.roughness = 1.0f - (float) Math.sqrt(clamp(ns / 1000.0f));
             }
+            m.sheen = clamp(ps);
+            m.clearcoat = clamp(pc);
+            if (pcr != null) {
+                m.clearcoatRoughness = clamp(pcr);
+            }
+            m.anisotropic = clamp(aniso);
+            m.anisotropicRotation = anisor * 360.0f;
             boolean glows = ke != null && ke[0] + ke[1] + ke[2] > 0.0f;
             if (glows) {
                 m.emissiveColor = vector(ke);

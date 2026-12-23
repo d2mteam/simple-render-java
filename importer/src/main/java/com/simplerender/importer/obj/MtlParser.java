@@ -68,6 +68,11 @@ final class MtlParser {
             case "Tr" -> material.opacity = 1.0f - Float.parseFloat(value);
             case "Pr" -> material.pr = Float.parseFloat(value);
             case "Pm" -> material.pm = Float.parseFloat(value);
+            case "Ps" -> material.ps = Float.parseFloat(value);
+            case "Pc" -> material.pc = Float.parseFloat(value);
+            case "Pcr" -> material.pcr = Float.parseFloat(value);
+            case "aniso" -> material.aniso = Float.parseFloat(value);
+            case "anisor" -> material.anisor = Float.parseFloat(value);
             default -> {
                 TextureMap map = switch (keyword.toLowerCase(Locale.ROOT)) {
                     case "map_kd" -> TextureMap.BASE_COLOR;

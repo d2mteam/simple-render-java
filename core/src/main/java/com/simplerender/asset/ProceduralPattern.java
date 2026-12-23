@@ -17,12 +17,21 @@ interface ProceduralPattern {
         return 1.0f;
     }
 
+    /**
+     * How far the surface stands out, 0 to 1. Patterns without a shape of their own stand out where they are
+     * bright: {@code brightnessA} and {@code brightnessB} are those of the two colours.
+     */
+    default float heightAt(float u, float v, float brightnessA, float brightnessB) {
+        return lerp(brightnessA, brightnessB, mixAt(u, v));
+    }
+
     static ProceduralPattern of(ProceduralTexture settings, float softness) {
         return switch (settings.kind()) {
             case NOISE -> new Noise(settings);
             case VORONOI -> new Voronoi(settings, softness);
             case BRICK -> new Brick(settings, softness);
             case CHECKER -> new Checker(settings, softness);
+            case WEAVE -> new Weave(settings, softness);
         };
     }
 
@@ -204,6 +213,12 @@ interface ProceduralPattern {
             return 1.0f - brick / (bottom - top);
         }
 
+        /** The bricks stand out from the mortar, whatever the colours are. */
+        @Override
+        public float heightAt(float u, float v, float brightnessA, float brightnessB) {
+            return 1.0f - mixAt(u, v);
+        }
+
         /** How much of the way from 0 to {@code x} along a row is brick; the rest is mortar. */
         private float brickLength(float x) {
             float mortar = gap / 2; // a brick is two heights long
@@ -246,6 +261,66 @@ interface ProceduralPattern {
         /** Rises from 0 to 1 on even stripes and falls back to 0 on odd ones. */
         private static float zigzag(float x) {
             return 1.0f - Math.abs(x - 2 * floor(x / 2) - 1);
+        }
+    }
+
+    /**
+     * Cloth: threads of the first colour run down and threads of the second colour run across. Where they
+     * cross, one of them is on top. A thread that runs down goes over {@code over} threads and then under one,
+     * each one a step later than its neighbour. The number of threads is rounded up so that this tiles.
+     */
+    final class Weave implements ProceduralPattern {
+        /** Darkest thread with full randomness. */
+        private static final float MIN_SHADE = 0.3f;
+
+        private final int over;
+        private final int threads;
+        private final float softness;
+        private final int seed;
+        private final float darkening;
+
+        Weave(ProceduralTexture settings, float softness) {
+            over = settings.detail();
+            threads = (settings.scale() + over) / (over + 1) * (over + 1);
+            this.softness = Math.min(softness * threads, 1.0f);
+            seed = settings.seed();
+            darkening = settings.randomness() * (1 - MIN_SHADE);
+        }
+
+        @Override
+        public float mixAt(float u, float v) {
+            float left = u * threads - softness / 2;
+            float top = v * threads - softness / 2;
+            int column = floor(left);
+            int row = floor(top);
+            float nextColumn = Math.clamp((left - column - 1) / softness + 1, 0.0f, 1.0f);
+            float nextRow = Math.clamp((top - row - 1) / softness + 1, 0.0f, 1.0f);
+            return lerp(lerp(across(column, row), across(column + 1, row), nextColumn),
+                    lerp(across(column, row + 1), across(column + 1, row + 1), nextColumn), nextRow);
+        }
+
+        /** 1 if the thread that runs across is on top where these two cross, else 0. */
+        private float across(int column, int row) {
+            return Math.floorMod(column + row, over + 1) < over ? 0.0f : 1.0f;
+        }
+
+        @Override
+        public float shadeAt(float u, float v) {
+            return 1.0f - darkening * random((int) (u * threads), 0, seed);
+        }
+
+        /** Threads are round, and bend down at both ends of the part that is on top. */
+        @Override
+        public float heightAt(float u, float v, float brightnessA, float brightnessB) {
+            int column = (int) (u * threads);
+            int row = (int) (v * threads);
+            float x = u * threads - column;
+            float y = v * threads - row;
+            int step = Math.floorMod(column + row, over + 1);
+            boolean down = step < over;
+            float side = 2 * (down ? x : y) - 1;
+            float end = 2 * (down ? (step + y) / over : x) - 1;
+            return (1 - side * side) * (float) Math.sqrt(1 - end * end);
         }
     }
 

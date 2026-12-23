@@ -1,13 +1,12 @@
-// Direct light: GGX specular with height-correlated Smith visibility and Schlick Fresnel, Lambert
-// diffuse. The Java side is LightUniforms.
+// Light that comes straight from the lights of the scene. The Java side is LightUniforms.
 
-const float PI = 3.14159265;
+#include "principled.glsl"
+
 const int MAX_LIGHTS = 16;
 const int SUN = 0;
 const int POINT = 1;
 const int SPOT = 2;
 const int AREA = 3;
-const float MIN_ROUGHNESS = 0.045; // a perfect mirror would make a highlight of zero size
 
 struct Light {
     int type;
@@ -28,52 +27,6 @@ uniform Light uLights[MAX_LIGHTS];
 uniform vec3 uCameraPosition;
 
 #include "shadow.glsl"
-
-/** What a light does to a surface and how the surface is seen. */
-struct Shading {
-    vec3 normal;
-    vec3 view;           // towards the viewer
-    float NoV;
-    float alpha;         // GGX roughness: perceptual roughness squared
-    vec3 f0;             // reflectance looking straight at the surface
-    vec3 diffuseColor;   // base colour of a non-metal
-};
-
-float distributionGgx(float NoH, float alpha) {
-    float a2 = alpha * alpha;
-    float d = NoH * NoH * (a2 - 1.0) + 1.0;
-    return a2 / (PI * d * d);
-}
-
-float visibilitySmith(float NoV, float NoL, float alpha) {
-    float a2 = alpha * alpha;
-    float v = NoL * sqrt(NoV * NoV * (1.0 - a2) + a2);
-    float l = NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);
-    return 0.5 / max(v + l, 1e-5);
-}
-
-vec3 fresnelSchlick(vec3 f0, float VoH) {
-    return f0 + (1.0 - f0) * pow(1.0 - VoH, 5.0);
-}
-
-/**
- * Adds the light that arrives from direction {@code l} (unit length) to the diffuse and specular sums.
- *
- * @param irradiance the light on a surface facing the light, times the cosine of the angle to {@code l}
- * @param alpha      roughness to use for the highlight: wider than the surface's own for a large lamp
- * @param energy     1, or less if {@code alpha} was widened
- */
-void addLight(inout vec3 diffuse, inout vec3 specular, Shading m, vec3 l, vec3 irradiance, float alpha, float energy) {
-    float NoL = dot(m.normal, l);
-    vec3 h = normalize(m.view + l);
-    float VoH = clamp(dot(m.view, h), 0.0, 1.0);
-    vec3 fresnel = fresnelSchlick(m.f0, VoH);
-    diffuse += m.diffuseColor * (1.0 - fresnel) / PI * irradiance;
-    if (NoL > 0.0) {
-        float NoH = clamp(dot(m.normal, h), 0.0, 1.0);
-        specular += distributionGgx(NoH, alpha) * visibilitySmith(m.NoV, NoL, alpha) * energy * fresnel * irradiance;
-    }
-}
 
 /** 1 up close, fading smoothly to 0 at the range of the light. */
 float rangeWindow(float distance, float range) {
@@ -112,35 +65,48 @@ float polygonCosine(vec3 v0, vec3 v1, vec3 v2, vec3 v3, vec3 n) {
     return abs(sum) * 0.5;
 }
 
-/**
- * A lamp is a rectangle that shines on one side. Diffuse light is the exact integral over it. For the
- * highlight, the point of the lamp that the surface mirrors best stands for all of it.
- */
-void addAreaLight(inout vec3 diffuse, inout vec3 specular, Shading m, Light light, vec3 position, float shadowFactor) {
-    vec3 toSurface = position - light.position;
-    float distance = length(toSurface);
-    if (dot(toSurface, light.direction) <= 0.0 || distance >= light.range) {
-        return;
-    }
+/** polygonCosine for a lamp seen from a point. */
+float lampCosine(Light light, vec3 position, vec3 normal) {
     vec3 c = light.position - position;
-    float cosine = polygonCosine(c - light.axisX - light.axisZ, c + light.axisX - light.axisZ,
-            c + light.axisX + light.axisZ, c - light.axisX + light.axisZ, m.normal);
-    vec3 irradiance = light.color * cosine * rangeWindow(distance, light.range) * shadowFactor;
+    return polygonCosine(c - light.axisX - light.axisZ, c + light.axisX - light.axisZ,
+            c + light.axisX + light.axisZ, c - light.axisX + light.axisZ, normal);
+}
 
-    vec3 mirrored = reflect(-m.view, m.normal);
-    float along = dot(mirrored, light.direction);
-    float t = along < -1e-4 ? dot(c, light.direction) / along : distance;
-    vec3 onPlane = position + mirrored * t - light.position;
+/** From a point to that part of a lamp that is nearest to what a mirror there shows in direction {@code seen}. */
+vec3 toMirroredPart(Light light, vec3 position, vec3 seen) {
+    vec3 c = light.position - position;
+    float along = dot(seen, light.direction);
+    float t = along < -1e-4 ? dot(c, light.direction) / along : length(c);
+    vec3 onPlane = seen * t - c;
     float halfX = length(light.axisX);
     float halfZ = length(light.axisZ);
     vec3 axisX = light.axisX / halfX;
     vec3 axisZ = light.axisZ / halfZ;
-    vec3 nearest = light.position + axisX * clamp(dot(onPlane, axisX), -halfX, halfX)
-            + axisZ * clamp(dot(onPlane, axisZ), -halfZ, halfZ);
-    vec3 l = nearest - position;
-    float lampDistance = length(l);
-    float alpha = clamp(m.alpha + 0.25 * (halfX + halfZ) / max(lampDistance, 1e-3), 0.0, 1.0);
-    addLight(diffuse, specular, m, l / lampDistance, irradiance, alpha, pow(m.alpha / alpha, 2.0));
+    return c + axisX * clamp(dot(onPlane, axisX), -halfX, halfX) + axisZ * clamp(dot(onPlane, axisZ), -halfZ, halfZ);
+}
+
+/**
+ * A lamp is a rectangle that shines on one side. Diffuse light is the exact integral over it. For a
+ * highlight, the part of the lamp that the surface mirrors best stands for all of it.
+ */
+void addAreaLight(inout vec3 diffuse, inout vec3 specular, Shading m, Light light, vec3 position, float shadowFactor) {
+    vec3 toLamp = light.position - position;
+    float distance = length(toLamp);
+    if (dot(toLamp, light.direction) >= 0.0 || distance >= light.range) {
+        return;
+    }
+    vec3 color = light.color * (rangeWindow(distance, light.range) * shadowFactor);
+    float size = 0.25 * (length(light.axisX) + length(light.axisZ));
+
+    vec3 irradiance = color * lampCosine(light, position, m.frame[2]);
+    diffuse += irradiance * diffuseBrdf(m, toLamp / distance * m.frame);
+    vec3 l = toMirroredPart(light, position, mirrored(m.frame, m.view));
+    specular += irradiance * specularBrdf(m, normalize(l) * m.frame, size / max(length(l), 1e-3));
+    if (m.clearcoat > 0.0) {
+        l = toMirroredPart(light, position, reflect(-m.toViewer, m.coatNormal));
+        specular += color * lampCosine(light, position, m.coatNormal)
+                * coatBrdf(m, normalize(l), size / max(length(l), 1e-3));
+    }
 }
 
 /** Adds all lights that shine on a point. {@code faceNormal} is the real normal of the triangle. */
@@ -171,10 +137,17 @@ void addLights(inout vec3 diffuse, inout vec3 specular, Shading m, vec3 position
             addAreaLight(diffuse, specular, m, light, position, visible);
             continue;
         }
-        if (attenuation <= 0.0 || dot(m.normal, l) <= 0.0) {
+        vec3 inFrame = l * m.frame;
+        float cosine = max(inFrame.z, 0.0);
+        float coatCosine = m.clearcoat > 0.0 ? max(dot(m.coatNormal, l), 0.0) : 0.0;
+        if (attenuation <= 0.0 || cosine + coatCosine <= 0.0) {
             continue;
         }
-        float visible = shadowVisibility(light, position, faceNormal, l);
-        addLight(diffuse, specular, m, l, light.color * (attenuation * dot(m.normal, l) * visible), m.alpha, 1.0);
+        vec3 color = light.color * (attenuation * shadowVisibility(light, position, faceNormal, l));
+        diffuse += color * cosine * diffuseBrdf(m, inFrame);
+        specular += color * cosine * specularBrdf(m, inFrame, 0.0);
+        if (coatCosine > 0.0) {
+            specular += color * coatCosine * coatBrdf(m, l, 0.0);
+        }
     }
 }

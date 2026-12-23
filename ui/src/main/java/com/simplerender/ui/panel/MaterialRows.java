@@ -1,16 +1,21 @@
 package com.simplerender.ui.panel;
 
 import com.simplerender.asset.MaterialData;
+import com.simplerender.asset.MaterialPreset;
 import com.simplerender.asset.TextureMap;
 import com.simplerender.asset.node.MaterialNodes;
 import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
+import com.simplerender.ui.widget.LatestRunner;
 import com.simplerender.ui.widget.StatusBar;
 import java.util.List;
 import java.util.concurrent.Executor;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.Menu;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
 import javafx.scene.layout.VBox;
 
 /** The rows for the material of a mesh. */
@@ -25,12 +30,15 @@ final class MaterialRows {
                 (value, edited) -> value.withContent(((ObjectContent.Mesh) value.content()).withMaterial(edited)));
 
         addNodesRows(material, openNodes);
+        addPresetRow(material,
+                new LatestRunner(executor, error -> status.showError("Could not make the material", error)));
         material.color("Base colour", MaterialData::baseColor, (m, c) -> m.with(d -> d.baseColor = c))
                 .showIf(MaterialRows::plain);
         material.slider("Metallic", 0, 1, MaterialData::metallic, (m, v) -> m.with(d -> d.metallic = (float) v))
                 .showIf(MaterialRows::plain);
         material.slider("Roughness", 0, 1, MaterialData::roughness, (m, v) -> m.with(d -> d.roughness = (float) v))
                 .showIf(MaterialRows::plain);
+        addPrincipledRows(material);
         material.color("Emission", MaterialData::emissiveColor, (m, c) -> m.with(d -> d.emissiveColor = c))
                 .showIf(MaterialRows::plain);
         material.number("Emission strength", 0.02, 0, 1000, 2, MaterialData::emissiveStrength,
@@ -57,6 +65,52 @@ final class MaterialRows {
     /** Whether the material uses its plain values and textures (no node graph). */
     private static boolean plain(MaterialData material) {
         return material.nodes() == null;
+    }
+
+    /** The menu of ready-made materials, in groups. One click replaces everything but "Double sided". */
+    private static void addPresetRow(Form<MaterialData> material, LatestRunner runner) {
+        MenuButton button = new MenuButton("Choose…");
+        button.setMaxWidth(Double.MAX_VALUE);
+        for (MaterialPreset.Group group : MaterialPreset.Group.values()) {
+            button.getItems().add(new Menu(Names.of(group)));
+        }
+        for (MaterialPreset preset : MaterialPreset.values()) {
+            MenuItem item = new MenuItem(Names.of(preset));
+            item.setOnAction(event -> runner.submit(preset::material, made -> {
+                MaterialData old = material.value();
+                if (old != null) { // else the object was deleted meanwhile
+                    material.set(made.with(d -> d.doubleSided = old.doubleSided()));
+                    material.done("Material preset");
+                }
+            }));
+            ((Menu) button.getItems().get(preset.group().ordinal())).getItems().add(item);
+        }
+        material.add("Preset", button, value -> { }).showIf(MaterialRows::plain);
+    }
+
+    /** The values of the principled material that only some materials need; most are 0 for the others. */
+    private static void addPrincipledRows(Form<MaterialData> material) {
+        material.slider("Specular", 0, 1, MaterialData::specular, (m, v) -> m.with(d -> d.specular = (float) v))
+                .showIf(MaterialRows::plain);
+        material.slider("Specular tint", 0, 1, MaterialData::specularTint,
+                (m, v) -> m.with(d -> d.specularTint = (float) v)).showIf(MaterialRows::plain);
+        material.slider("Subsurface", 0, 1, MaterialData::subsurface, (m, v) -> m.with(d -> d.subsurface = (float) v))
+                .showIf(MaterialRows::plain);
+        material.slider("Anisotropic", 0, 1, MaterialData::anisotropic,
+                (m, v) -> m.with(d -> d.anisotropic = (float) v)).showIf(MaterialRows::plain);
+        material.slider("Highlight angle", -180, 180, MaterialData::anisotropicRotation,
+                (m, v) -> m.with(d -> d.anisotropicRotation = (float) v))
+                .showIf(m -> plain(m) && m.anisotropic() > 0);
+        material.slider("Sheen", 0, 1, MaterialData::sheen, (m, v) -> m.with(d -> d.sheen = (float) v))
+                .showIf(MaterialRows::plain);
+        material.color("Sheen colour", MaterialData::sheenColor, (m, c) -> m.with(d -> d.sheenColor = c))
+                .showIf(m -> plain(m) && m.sheen() > 0);
+        material.slider("Sheen roughness", 0, 1, MaterialData::sheenRoughness,
+                (m, v) -> m.with(d -> d.sheenRoughness = (float) v)).showIf(m -> plain(m) && m.sheen() > 0);
+        material.slider("Clearcoat", 0, 1, MaterialData::clearcoat, (m, v) -> m.with(d -> d.clearcoat = (float) v))
+                .showIf(MaterialRows::plain);
+        material.slider("Coat roughness", 0, 1, MaterialData::clearcoatRoughness,
+                (m, v) -> m.with(d -> d.clearcoatRoughness = (float) v)).showIf(m -> plain(m) && m.clearcoat() > 0);
     }
 
     /** The "Use Nodes" switch; while it is on, the node editor takes over the values and textures. */

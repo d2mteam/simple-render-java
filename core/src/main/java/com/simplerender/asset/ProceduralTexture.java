@@ -7,15 +7,19 @@ import java.util.function.Consumer;
  * Settings of a generated texture. {@link #generate} computes the image, which tiles
  * seamlessly. Values outside of the ranges below are moved to the nearest allowed value.
  *
- * @param colorA     first colour (linear): dark parts of the noise, cells, bricks, squares
- * @param colorB     second colour (linear): bright parts of the noise, cell borders, mortar, squares
- * @param scale      number of cells / bricks / squares across the image, 1 to 64. An odd number of squares
- *                   cannot tile, so {@code CHECKER} rounds it up to an even one.
- * @param detail     {@code NOISE}: number of layers, each twice as fine as the one before, 1 to 8
+ * @param colorA     first colour (linear): dark parts of the noise, cells, bricks, squares, threads running down
+ * @param colorB     second colour (linear): bright parts of the noise, cell borders, mortar, squares, threads
+ *                   running across
+ * @param scale      number of cells / bricks / squares / threads across the image, 1 to 64. An odd number of
+ *                   squares cannot tile, so {@code CHECKER} rounds it up to an even one; {@code WEAVE} rounds
+ *                   up to a multiple of {@code detail + 1}.
+ * @param detail     {@code NOISE}: number of layers, each twice as fine as the one before, 1 to 8;
+ *                   {@code WEAVE}: how many threads a thread runs over before it goes under one, 1 to 8:
+ *                   1 = plain cloth, 2 or 3 = the slanted lines of denim, more = satin
  * @param gap        0 to 0.5; {@code BRICK}: width of the mortar, relative to the height of a brick;
  *                   {@code VORONOI}: width of the cell borders, relative to the size of a cell
- * @param randomness 0 to 1; {@code VORONOI}: how irregular the cells are; {@code BRICK}: how much
- *                   darker some bricks are than others
+ * @param randomness 0 to 1; {@code VORONOI}: how irregular the cells are; {@code BRICK}, {@code WEAVE}: how
+ *                   much darker some bricks, or threads running down, are than others
  * @param seed       different seeds give different patterns
  * @param resolution width and height of the image in pixels, 16 to 2048
  */
@@ -34,7 +38,8 @@ public record ProceduralTexture(
         NOISE,
         VORONOI,
         BRICK,
-        CHECKER
+        CHECKER,
+        WEAVE
     }
 
     public ProceduralTexture {
@@ -54,6 +59,8 @@ public record ProceduralTexture(
             case BRICK -> new ProceduralTexture(kind, new Vector3f(0.42f, 0.11f, 0.06f),
                     new Vector3f(0.55f, 0.52f, 0.47f), 8, 1, 0.12f, 0.35f, 1, 512);
             case CHECKER -> new ProceduralTexture(kind, new Vector3f(0.7f, 0.7f, 0.7f), dark, 8, 1, 0.0f, 0.0f, 1, 512);
+            case WEAVE -> new ProceduralTexture(kind, new Vector3f(0.7f, 0.66f, 0.58f),
+                    new Vector3f(0.55f, 0.51f, 0.44f), 32, 1, 0.0f, 0.3f, 1, 512);
         };
     }
 
@@ -63,8 +70,8 @@ public record ProceduralTexture(
     }
 
     /**
-     * Computes a normal map of the same pattern: bright parts stand out and dark parts are deeper. In a
-     * {@code BRICK} pattern the bricks stand out from the mortar, whatever the colours are.
+     * Computes a normal map of the same pattern: bright parts stand out and dark parts are deeper. Whatever
+     * the colours are, {@code BRICK} has bricks that stand out from the mortar and {@code WEAVE} round threads.
      */
     public TextureData generateNormalMap() {
         return ProceduralTextureGenerator.generateNormals(this);

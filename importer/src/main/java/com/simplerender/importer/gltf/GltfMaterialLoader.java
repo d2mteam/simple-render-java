@@ -9,9 +9,12 @@ import com.simplerender.asset.TextureData;
 import com.simplerender.asset.TextureMap;
 import com.simplerender.asset.TextureSlot;
 import com.simplerender.asset.UvTransform;
+import com.simplerender.asset.node.MaterialNodes;
 import com.simplerender.math.Vector3f;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -84,12 +87,83 @@ final class GltfMaterialLoader {
                 m.emissiveStrength = 1.0f;
                 m.baseColor = Vector3f.ZERO;
                 m.metallic = 0.0f;
-                m.roughness = 1.0f;
+                m.specular = 0.0f;
             });
-            result = result.withTexture(TextureMap.EMISSIVE, baseColorTexture)
-                    .withTexture(TextureMap.BASE_COLOR, null);
+            return result.withTexture(TextureMap.EMISSIVE, baseColorTexture).withTexture(TextureMap.BASE_COLOR, null);
         }
-        return result;
+        return withPrincipledExtensions(result, material);
+    }
+
+    /**
+     * Adds the values of the extensions that a principled material has as well. It has no textures for them,
+     * but its nodes can, so a material with such textures gets nodes.
+     */
+    private MaterialData withPrincipledExtensions(MaterialData basic, JsonObject material) {
+        JsonObject specular = extensionOrEmpty(material, "KHR_materials_specular");
+        JsonObject sheen = extensionOrEmpty(material, "KHR_materials_sheen");
+        JsonObject clearcoat = extensionOrEmpty(material, "KHR_materials_clearcoat");
+        JsonObject anisotropy = extensionOrEmpty(material, "KHR_materials_anisotropy");
+        float ior = floats(extensionOrEmpty(material, "KHR_materials_ior"), "ior", 1.5f)[0];
+        float[] specularColor = floats(specular, "specularColorFactor", 1, 1, 1);
+        float[] sheenColor = floats(sheen, "sheenColorFactor", 0, 0, 0);
+
+        MaterialData values = basic.with(m -> {
+            float reflectance = (ior - 1) / (ior + 1) * (ior - 1) / (ior + 1) * floats(specular, "specularFactor", 1)[0]
+                    * (0.2126f * specularColor[0] + 0.7152f * specularColor[1] + 0.0722f * specularColor[2]);
+            m.specular = Math.min(reflectance / 0.08f, 1.0f);
+            m.sheen = sheenColor[0] + sheenColor[1] + sheenColor[2] > 0.0f ? 1.0f : 0.0f;
+            if (m.sheen > 0.0f) {
+                m.sheenColor = new Vector3f(sheenColor[0], sheenColor[1], sheenColor[2]);
+                m.sheenRoughness = floats(sheen, "sheenRoughnessFactor", 0)[0];
+            }
+            m.clearcoat = floats(clearcoat, "clearcoatFactor", 0)[0];
+            if (m.clearcoat > 0.0f) {
+                m.clearcoatRoughness = floats(clearcoat, "clearcoatRoughnessFactor", 0)[0];
+            }
+            setAnisotropy(m, Math.clamp(floats(anisotropy, "anisotropyStrength", 0)[0], 0.0f, 1.0f));
+            m.anisotropicRotation = (float) Math.toDegrees(floats(anisotropy, "anisotropyRotation", 0)[0]);
+        });
+
+        Map<String, TextureSlot> textures = new LinkedHashMap<>(); // by the node input they are for
+        textures.put("Specular",
+                channel(texture(specular, "specularTexture", TextureColorSpace.SRGB), TextureSlot.Channel.ALPHA));
+        if (values.sheen() > 0.0f) {
+            textures.put("Sheen Tint", texture(sheen, "sheenColorTexture", TextureColorSpace.SRGB));
+            textures.put("Sheen Roughness", channel(
+                    texture(sheen, "sheenRoughnessTexture", TextureColorSpace.SRGB), TextureSlot.Channel.ALPHA));
+        }
+        if (values.clearcoat() > 0.0f) {
+            textures.put("Clearcoat",
+                    channel(texture(clearcoat, "clearcoatTexture", TextureColorSpace.LINEAR), TextureSlot.Channel.RED));
+            TextureSlot roughness = texture(clearcoat, "clearcoatRoughnessTexture", TextureColorSpace.LINEAR);
+            textures.put("Clearcoat Roughness", channel(roughness, TextureSlot.Channel.GREEN));
+        }
+        if (values.anisotropic() > 0.0f) {
+            TextureSlot directions = texture(anisotropy, "anisotropyTexture", TextureColorSpace.LINEAR);
+            textures.put("Anisotropic", channel(directions, TextureSlot.Channel.BLUE));
+            textures.put("Anisotropic Rotation", directions);
+        }
+        textures.values().removeIf(Objects::isNull);
+        return textures.isEmpty() ? values : values.with(m -> m.nodes = MaterialNodes.fromMaterial(values, textures));
+    }
+
+    /**
+     * glTF makes highlights longer; Disney's model also makes them narrower, and at most ten times as long as
+     * wide. So the same highlight has another roughness there, which can only be worked out without a texture.
+     */
+    private static void setAnisotropy(MaterialData.Draft m, float strength) {
+        m.anisotropic = strength;
+        if (strength > 0.0f && !m.textures.containsKey(TextureMap.ROUGHNESS)) {
+            float across = Math.max(m.roughness * m.roughness, 0.002f);
+            float along = across + (1.0f - across) * strength * strength;
+            m.anisotropic = Math.min((1.0f - across / along) / 0.9f, 1.0f);
+            m.roughness = (float) Math.pow(across * along, 0.25);
+        }
+    }
+
+    private static JsonObject extensionOrEmpty(JsonObject owner, String name) {
+        JsonObject found = extension(owner, name);
+        return found != null ? found : new JsonObject();
     }
 
     /** The object {@code owner.extensions[name]}, or {@code null}. */

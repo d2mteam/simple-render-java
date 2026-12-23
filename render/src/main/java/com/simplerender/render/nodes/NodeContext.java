@@ -64,6 +64,16 @@ final class NodeContext {
         return value(node.input(input));
     }
 
+    /**
+     * As {@link #in}, but a number 0 without a link is written into the text, not kept in a uniform: the compiler
+     * then leaves out everything that is multiplied by it.
+     */
+    String inOrZero(String input) {
+        boolean zero = graph.linkInto(node.id(), input).isEmpty()
+                && node.input(input) instanceof NodeValue.Scalar number && number.value() == 0.0f;
+        return zero ? "0.0" : in(input);
+    }
+
     /** Declares the variable of an output with its value, and returns the variable's name. */
     String out(String output, String expression) {
         NodeSocket socket = node.type().output(output);

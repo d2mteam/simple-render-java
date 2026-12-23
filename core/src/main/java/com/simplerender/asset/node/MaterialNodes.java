@@ -10,7 +10,6 @@ import com.simplerender.math.Vector3f;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /** Gives a material without nodes a node graph that looks the same, for the editor's "Use Nodes". */
@@ -20,7 +19,8 @@ public final class MaterialNodes {
     private static final float IMAGE_X = -560;
     private static final float HELPER_X = -300;
     private static final float OUTPUT_X = 320;
-    private static final float IMAGE_ROW = 200;
+    private static final float IMAGE_ROW = 235;
+    private static final float MAPPING_ROW = 285; // of an image with a Mapping node, which is taller
     private static final float HELPER_GAP = 30;
 
     private MaterialNodes() {
@@ -35,7 +35,17 @@ public final class MaterialNodes {
      * keeps the unrotated bump directions.
      */
     public static NodeGraph fromMaterial(MaterialData material) {
-        return new Builder(material).build();
+        return fromMaterial(material, Map.of());
+    }
+
+    /**
+     * Like {@link #fromMaterial(MaterialData)}, with textures for the values that have none without nodes.
+     *
+     * @param more by the Principled BSDF's input that they multiply. For a number the slot's channel is read;
+     *             for {@code Anisotropic Rotation}, red and green are a direction that turns with it, as in glTF
+     */
+    public static NodeGraph fromMaterial(MaterialData material, Map<String, TextureSlot> more) {
+        return new Builder(material).build(more);
     }
 
     /** Images read the same way share one node. */
@@ -53,7 +63,7 @@ public final class MaterialNodes {
         private final Map<ImageKey, Long> images = new HashMap<>();
         private final Map<Long, Long> separators = new HashMap<>(); // image node -> its Separate Color node
         private long nextId = 1;
-        private int imageRows;
+        private float imageY;
         private float helperY;
         private long principled;
 
@@ -61,11 +71,21 @@ public final class MaterialNodes {
             this.material = material;
         }
 
-        NodeGraph build() {
+        NodeGraph build(Map<String, TextureSlot> more) {
             principled = add(node(NodeType.PRINCIPLED_BSDF, 0, 0)
                     .withInput("Base Color", rgb(material.baseColor()))
                     .withInput("Metallic", scalar(material.metallic()))
                     .withInput("Roughness", scalar(material.roughness()))
+                    .withInput("Subsurface", scalar(material.subsurface()))
+                    .withInput("Specular", scalar(material.specular()))
+                    .withInput("Specular Tint", scalar(material.specularTint()))
+                    .withInput("Anisotropic", scalar(material.anisotropic()))
+                    .withInput("Anisotropic Rotation", scalar(material.anisotropicRotation()))
+                    .withInput("Sheen", scalar(material.sheen()))
+                    .withInput("Sheen Roughness", scalar(material.sheenRoughness()))
+                    .withInput("Sheen Tint", rgb(material.sheenColor()))
+                    .withInput("Clearcoat", scalar(material.clearcoat()))
+                    .withInput("Clearcoat Roughness", scalar(material.clearcoatRoughness()))
                     .withInput("Alpha", scalar(material.opacity()))
                     .withInput("Emission Color", rgb(material.emissiveColor()))
                     .withInput("Emission Strength", scalar(material.emissiveStrength())));
@@ -73,23 +93,37 @@ public final class MaterialNodes {
             link(new Source(principled, "BSDF"), output, "Surface");
 
             material.texture(TextureMap.BASE_COLOR)
-                    .ifPresent(slot -> linkColor(slot, TextureMap.BASE_COLOR, material.baseColor(), "Base Color"));
+                    .ifPresent(slot -> linkColor(slot, material.baseColor(), "Base Color"));
             material.texture(TextureMap.METALLIC)
-                    .ifPresent(slot -> linkValue(channel(slot, TextureMap.METALLIC), material.metallic(), "Metallic"));
+                    .ifPresent(slot -> linkValue(channel(slot, "Metallic"), material.metallic(), "Metallic"));
             material.texture(TextureMap.ROUGHNESS)
-                    .ifPresent(slot -> linkValue(channel(slot, TextureMap.ROUGHNESS), material.roughness(), "Roughness"));
+                    .ifPresent(slot -> linkValue(channel(slot, "Roughness"), material.roughness(), "Roughness"));
             material.texture(TextureMap.NORMAL).ifPresent(this::linkNormal);
             material.texture(TextureMap.OCCLUSION).ifPresent(this::linkOcclusion);
-            material.texture(TextureMap.EMISSIVE).ifPresent(
-                    slot -> linkColor(slot, TextureMap.EMISSIVE, material.emissiveColor(), "Emission Color"));
+            material.texture(TextureMap.EMISSIVE)
+                    .ifPresent(slot -> linkColor(slot, material.emissiveColor(), "Emission Color"));
             if (material.alphaMode() != MaterialData.AlphaMode.OPAQUE) {
                 linkAlpha();
             }
+            more.forEach(this::linkMore);
             return new NodeGraph(nodes, links);
         }
 
-        private void linkColor(TextureSlot slot, TextureMap map, Vector3f factor, String input) {
-            Source color = new Source(image(slot, map), "Color");
+        private void linkMore(String input, TextureSlot slot) {
+            if (input.equals("Anisotropic Rotation")) {
+                linkDirection(slot);
+                return;
+            }
+            NodeValue factor = nodes.getFirst().input(input); // the Principled BSDF was added first
+            if (factor instanceof NodeValue.Rgb color) {
+                linkColor(slot, color.color(), input);
+            } else {
+                linkValue(channel(slot, input), ((NodeValue.Scalar) factor).value(), input);
+            }
+        }
+
+        private void linkColor(TextureSlot slot, Vector3f factor, String input) {
+            Source color = new Source(image(slot, input), "Color");
             if (!factor.equals(Vector3f.ONE)) {
                 long mix = helper(node(NodeType.MIX_COLOR, HELPER_X, 0)
                         .withSetting("Blending", choice("Multiply"))
@@ -116,8 +150,24 @@ public final class MaterialNodes {
             long normalMap = helper(node(NodeType.NORMAL_MAP, HELPER_X, 0)
                     .withInput("Strength", scalar(material.normalStrength()))
                     .withSetting("UV Map", choice(slot.texCoord() == 1 ? "UV 2" : "UV")));
-            link(new Source(image(slot, TextureMap.NORMAL), "Color"), normalMap, "Color");
+            link(new Source(image(slot, "Normal"), "Color"), normalMap, "Color");
             link(new Source(normalMap, "Normal"), principled, "Normal");
+        }
+
+        /** The angle of the direction (red, green) × 2 - 1, added to the rotation. */
+        private void linkDirection(TextureSlot slot) {
+            long direction = helper(node(NodeType.MAPPING, HELPER_X, 0)
+                    .withInput("Location", xyz(-1, -1, 0))
+                    .withInput("Scale", xyz(2, 2, 0)));
+            long turns = helper(node(NodeType.GRADIENT_TEXTURE, HELPER_X, 0).withSetting("Type", choice("Radial")));
+            long degrees = helper(node(NodeType.MATH, HELPER_X, 0)
+                    .withSetting("Operation", choice("Multiply Add"))
+                    .withInput("Value 2", scalar(360))
+                    .withInput("Value 3", scalar(material.anisotropicRotation())));
+            link(new Source(image(slot, "Anisotropic Rotation"), "Color"), direction, "Vector");
+            link(new Source(direction, "Vector"), turns, "Vector");
+            link(new Source(turns, "Fac"), degrees, "Value");
+            link(new Source(degrees, "Value"), principled, "Anisotropic Rotation");
         }
 
         /** Occlusion = mix(1, map, strength) = map × strength + (1 - strength). */
@@ -126,7 +176,7 @@ public final class MaterialNodes {
             if (strength <= 0) {
                 return;
             }
-            Source occlusion = channel(slot, TextureMap.OCCLUSION);
+            Source occlusion = channel(slot, "Occlusion");
             if (strength != 1) {
                 long math = helper(node(NodeType.MATH, HELPER_X, 0)
                         .withSetting("Operation", choice("Multiply Add"))
@@ -142,8 +192,8 @@ public final class MaterialNodes {
         private void linkAlpha() {
             List<Source> factors = new ArrayList<>();
             material.texture(TextureMap.BASE_COLOR)
-                    .ifPresent(slot -> factors.add(new Source(image(slot, TextureMap.BASE_COLOR), "Alpha")));
-            material.texture(TextureMap.ALPHA).ifPresent(slot -> factors.add(channel(slot, TextureMap.ALPHA)));
+                    .ifPresent(slot -> factors.add(new Source(image(slot, "Base Color"), "Alpha")));
+            material.texture(TextureMap.ALPHA).ifPresent(slot -> factors.add(channel(slot, "Alpha")));
             if (factors.isEmpty()) {
                 return; // the opacity is already the Principled node's Alpha
             }
@@ -158,8 +208,8 @@ public final class MaterialNodes {
         }
 
         /** Where a single-value map's number comes from: one channel of its image. */
-        private Source channel(TextureSlot slot, TextureMap map) {
-            long image = image(slot, map);
+        private Source channel(TextureSlot slot, String input) {
+            long image = image(slot, input);
             if (slot.channel() == TextureSlot.Channel.ALPHA) {
                 return new Source(image, "Alpha");
             }
@@ -177,16 +227,17 @@ public final class MaterialNodes {
             return new Source(separate, socket);
         }
 
-        /** The Image Texture node for a slot, with its Mapping and UV Map nodes; made on first use. */
-        private long image(TextureSlot slot, TextureMap map) {
+        /** The Image Texture node for a slot, with its Mapping and UV Map nodes; named after its first use. */
+        private long image(TextureSlot slot, String input) {
             ImageKey key = new ImageKey(slot.texture(), slot.sampler(), slot.texCoord(), slot.uvTransform());
             Long existing = images.get(key);
             if (existing != null) {
                 return existing;
             }
-            float y = imageRows++ * IMAGE_ROW;
-            String name = map.name().charAt(0) + map.name().substring(1).toLowerCase(Locale.ROOT).replace('_', ' ')
-                    + (slot.generator() != null ? " pattern" : " image");
+            UvTransform transform = slot.uvTransform();
+            float y = imageY;
+            imageY += transform.equals(UvTransform.IDENTITY) ? IMAGE_ROW : MAPPING_ROW;
+            String name = input + (slot.generator() != null ? " pattern" : " image");
             long image = add(node(NodeType.IMAGE_TEXTURE, IMAGE_X, y)
                     .withSetting("Image", new NodeValue.Image(slot.texture(), name))
                     .withSetting("Interpolation", choice(slot.sampler().magFilter() == SamplerData.NEAREST ? "Closest" : "Linear"))
@@ -197,7 +248,6 @@ public final class MaterialNodes {
             if (slot.texCoord() == 1) {
                 uv = new Source(add(node(NodeType.UV_MAP, UV_X, y).withSetting("UV Map", choice("UV 2"))), "UV");
             }
-            UvTransform transform = slot.uvTransform();
             if (!transform.equals(UvTransform.IDENTITY)) {
                 long mapping = add(node(NodeType.MAPPING, MAPPING_X, y)
                         .withInput("Location", xyz(transform.offsetU(), transform.offsetV(), 0))
@@ -235,9 +285,12 @@ public final class MaterialNodes {
         }
     }
 
-    /** About how tall the editor draws a node: a header and a 24 px row per socket or setting. */
+    /** About how tall the editor draws a node: a header and a 24 px row per socket or setting, two for x, y and z. */
     private static float height(ShaderNode node) {
-        int rows = node.shownOutputs().size() + node.type().settings().size() + node.shownInputs().size();
+        int rows = node.shownOutputs().size() + node.type().settings().size();
+        for (NodeSocket input : node.shownInputs()) {
+            rows += input.defaultValue() instanceof NodeValue.Xyz ? 2 : 1;
+        }
         return 42 + 24 * rows;
     }
 

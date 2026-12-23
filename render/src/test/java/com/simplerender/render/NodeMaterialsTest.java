@@ -53,6 +53,16 @@ class NodeMaterialsTest {
             m.alphaMode = AlphaMode.MASK;
             m.alphaCutoff = 0.5f;
             m.normalStrength = 1.5f;
+            m.specular = 0.8f;
+            m.specularTint = 0.5f;
+            m.subsurface = 0.4f;
+            m.anisotropic = 0.7f;
+            m.anisotropicRotation = 30;
+            m.sheen = 0.5f;
+            m.sheenColor = new Vector3f(1, 0.6f, 0.4f);
+            m.sheenRoughness = 0.4f;
+            m.clearcoat = 0.6f;
+            m.clearcoatRoughness = 0.2f;
         }).withTexture(TextureMap.BASE_COLOR, TextureSlot.of(colours).withUvTransform(tiling))
                 .withTexture(TextureMap.ROUGHNESS, TextureSlot.of(packed).withChannel(Channel.GREEN))
                 .withTexture(TextureMap.METALLIC, TextureSlot.of(packed).withChannel(Channel.BLUE))

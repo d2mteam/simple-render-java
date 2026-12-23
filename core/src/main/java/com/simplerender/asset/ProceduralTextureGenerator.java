@@ -30,13 +30,12 @@ final class ProceduralTextureGenerator {
 
     static TextureData generateNormals(ProceduralTexture settings) {
         int size = settings.resolution();
-        boolean brick = settings.kind() == ProceduralTexture.Kind.BRICK;
-        float heightA = brick ? 1.0f : settings.colorA().dot(LUMINANCE);
-        float heightB = brick ? 0.0f : settings.colorB().dot(LUMINANCE);
+        float brightnessA = settings.colorA().dot(LUMINANCE);
+        float brightnessB = settings.colorB().dot(LUMINANCE);
         ProceduralPattern pattern =
                 ProceduralPattern.of(settings, Math.max(BUMP_DEPTH / settings.scale(), 2.0f / size));
         float[] heights = new float[size * size];
-        forEachPixel(size, (i, u, v) -> heights[i] = heightA + (heightB - heightA) * pattern.mixAt(u, v));
+        forEachPixel(size, (i, u, v) -> heights[i] = pattern.heightAt(u, v, brightnessA, brightnessB));
         return NormalMapGenerator.fromHeights(heights, size, size, BUMP_DEPTH * size / settings.scale());
     }
 

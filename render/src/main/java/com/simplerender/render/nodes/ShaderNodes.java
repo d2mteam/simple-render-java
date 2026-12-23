@@ -17,6 +17,15 @@ final class ShaderNodes {
                 c.line("%s.roughness = clamp(%s, 0.0, 1.0);", s, c.in("Roughness"));
                 c.line("%s.opacity = clamp(%s, 0.0, 1.0);", s, c.in("Alpha"));
                 c.line("%s.normal = nodeNormalize(%s);", s, c.in("Normal"));
+                c.line("%s.subsurface = clamp(%s, 0.0, 1.0);", s, c.inOrZero("Subsurface"));
+                c.line("%s.specular = max(%s, 0.0);", s, c.in("Specular"));
+                c.line("%s.specularTint = clamp(%s, 0.0, 1.0);", s, c.in("Specular Tint"));
+                c.line("%s.anisotropic = clamp(%s, 0.0, 1.0);", s, c.inOrZero("Anisotropic"));
+                c.line("%s.tangent = tangentAt(%s);", s, c.in("Anisotropic Rotation"));
+                c.line("%s.sheen = %s * clamp(%s, 0.0, 1.0);", s, c.in("Sheen Tint"), c.inOrZero("Sheen"));
+                c.line("%s.sheenRoughness = clamp(%s, 0.0, 1.0);", s, c.in("Sheen Roughness"));
+                c.line("%s.clearcoat = clamp(%s, 0.0, 1.0);", s, c.inOrZero("Clearcoat"));
+                c.line("%s.clearcoatRoughness = clamp(%s, 0.0, 1.0);", s, c.in("Clearcoat Roughness"));
                 c.line("%s.emission = %s * %s;", s, c.in("Emission Color"), c.in("Emission Strength"));
                 c.line("%s.occlusion = clamp(%s, 0.0, 1.0);", s, c.in("Occlusion"));
             }

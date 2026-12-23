@@ -13,7 +13,8 @@ import java.util.Set;
  * Output are written, each after the nodes it reads, so the GLSL is a plain list of declarations.
  *
  * <p>The text depends on the structure of the graph (node types, links, choices, whether an image is set, the
- * number of ramp stops) but not on its numbers, which go to a uniform array instead.
+ * number of ramp stops) but not on its numbers, which go to a uniform array instead. The only exceptions switch
+ * off a costly part of the Principled BSDF when they are 0, see {@link NodeContext#inOrZero}.
  */
 public final class NodeShaderGenerator {
     private static final String TAIL = """

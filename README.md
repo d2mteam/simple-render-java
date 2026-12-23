@@ -3,9 +3,11 @@
 Engine render 3D và editor nhỏ kiểu Blender, viết bằng Java 21, LWJGL (OpenGL 3.3) và JavaFX.
 Mục tiêu của project: **đơn giản, dễ đọc, kiến trúc rõ ràng**.
 
-- **Ánh sáng:** vật liệu PBR; đèn sun, point, spot, area đều có bóng đổ; môi trường là màu trơn, bầu trời tự sinh hoặc ảnh HDRI.
+- **Vật liệu:** theo Disney principled PBR (metallic, roughness, specular, subsurface, anisotropic, sheen, clearcoat). Có
+  sẵn 23 mẫu: nhựa, cao su, các kim loại, vải (cotton, lanh, denim, len, nhung, lụa), da, gốm, sơn xe, gỗ sơn, kính, sáp.
+- **Ánh sáng:** đèn sun, point, spot, area đều có bóng đổ; môi trường là màu trơn, bầu trời tự sinh hoặc ảnh HDRI.
 - **Texture:** map màu, metallic, roughness, normal, AO, emissive, alpha; mỗi map chỉnh được tiling, offset, góc xoay UV;
-  texture tự sinh (noise, voronoi, gạch, caro).
+  texture tự sinh (noise, voronoi, gạch, caro, vải dệt).
 - **Node vật liệu:** node editor giống Shader Editor của Blender: kéo dây giữa các socket, Shift + A để thêm node, thả
   file ảnh vào để tạo node Image Texture. Mỗi vật liệu dùng node được sinh thành một shader GLSL riêng (giống EEVEE).
 - **Hạt:** nguồn phát là một object trong scene; chỉnh tốc độ phát, tuổi thọ, trọng lực, gió, màu và kích thước theo tuổi;
@@ -65,6 +67,10 @@ Cần JDK 21. Gradle tự tìm JDK đã cài (JAVA_HOME, `/usr/lib/jvm`, `~/.jdk
 | Nhìn vào vùng chọn | **F** |
 
 Thêm object bằng menu **Add** (hình cơ bản, đèn, nguồn hạt); thuộc tính nằm ở các tab *Object*, *World*, *Render* bên phải.
+
+Để dùng vật liệu mẫu: chọn một mesh, rồi ở tab *Object*, dòng *Preset*, bấm **Choose…** và chọn trong nhóm *Plastic*,
+*Metal*, *Fabric* hay *Other*. Mẫu thay toàn bộ vật liệu cũ (Ctrl + Z để lấy lại); sau đó mọi giá trị và texture đều chỉnh
+tiếp được.
 
 ### Node editor
 

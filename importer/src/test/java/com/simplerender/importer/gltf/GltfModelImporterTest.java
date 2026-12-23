@@ -11,6 +11,7 @@ import com.simplerender.asset.TextureColorSpace;
 import com.simplerender.asset.TextureMap;
 import com.simplerender.asset.TextureSlot;
 import com.simplerender.asset.UvTransform;
+import com.simplerender.asset.node.NodeGraph;
 import com.simplerender.math.Vector3f;
 import com.simplerender.importer.ModelImporter.ImportedModel;
 import com.simplerender.importer.ModelImporter.ImportedPrimitive;
@@ -173,10 +174,15 @@ class GltfModelImporterTest {
                  "materials":[{"normalTexture":{"index":0,"scale":0.5},
                                "occlusionTexture":{"index":0,"strength":0.25},
                                "emissiveFactor":[1,0,0],
-                               "pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{
-                                   "KHR_texture_transform":{"offset":[0.5,0.25],"rotation":1.5707964,
-                                                            "scale":[2,3],"texCoord":1}}}},
-                               "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":4}}}],
+                               "pbrMetallicRoughness":{"roughnessFactor":0.5,
+                                   "baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{
+                                       "offset":[0.5,0.25],"rotation":1.5707964,"scale":[2,3],"texCoord":1}}}},
+                               "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":4},
+                                   "KHR_materials_ior":{"ior":1.33},
+                                   "KHR_materials_sheen":{"sheenColorFactor":[1,0,0],"sheenRoughnessFactor":0.4},
+                                   "KHR_materials_clearcoat":{"clearcoatFactor":1,"clearcoatTexture":{"index":0}},
+                                   "KHR_materials_anisotropy":{"anisotropyStrength":1,
+                                                               "anisotropyTexture":{"index":0}}}}],
                  "textures":[{"source":0}],
                  "images":[{"uri":"%s"}],
                  "buffers":[{"byteLength":36,"uri":"%s"}],
@@ -193,6 +199,15 @@ class GltfModelImporterTest {
         TextureSlot base = material.texture(TextureMap.BASE_COLOR).orElseThrow();
         assertEquals(1, base.texCoord());
         assertEquals(new UvTransform(0.5f, 0.25f, 2, 3, 90), base.uvTransform());
+
+        assertEquals(0.25f, material.specular(), 0.01f); // reflects 2 %, like water
+        assertEquals(new Vector3f(1, 0, 0), material.sheenColor());
+        assertEquals(0.4f, material.sheenRoughness());
+        // Only nodes can have textures for these.
+        NodeGraph nodes = material.nodes();
+        long principled = nodes.linkInto(nodes.output().orElseThrow().id(), "Surface").orElseThrow().fromNode();
+        assertEquals("Red", nodes.linkInto(principled, "Clearcoat").orElseThrow().fromSocket());
+        assertTrue(nodes.linkInto(principled, "Anisotropic Rotation").isPresent());
     }
 
     @Test

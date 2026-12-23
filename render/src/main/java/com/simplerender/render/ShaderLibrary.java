@@ -43,6 +43,12 @@ public final class ShaderLibrary {
         return load("mesh.vert", resolveSceneShader(name) + ".frag");
     }
 
+    /** A faster scene shader, for materials that {@link MaterialBinder#isSimple}. */
+    static ShaderProgram loadSimpleSceneShader(String name) {
+        return load("mesh.vert", resolveSceneShader(name) + ".frag",
+                "#define SIMPLE_MATERIAL\n" + readFile("material.glsl"));
+    }
+
     /** A program that runs {@code fragmentFile} for every pixel of a full-screen quad. */
     static ShaderProgram loadScreenShader(String fragmentFile) {
         return load("screen.vert", fragmentFile);

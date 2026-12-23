@@ -30,6 +30,12 @@ final class MaterialBinder {
         this.resources = resources;
     }
 
+    /** Whether the material can be drawn with {@code SIMPLE_MATERIAL} defined, see {@code material.glsl}. */
+    static boolean isSimple(MaterialData material) {
+        return material.subsurface() == 0.0f && material.anisotropic() == 0.0f && material.sheen() == 0.0f
+                && material.clearcoat() == 0.0f;
+    }
+
     /** Call once after compiling a shader: tells it which texture unit each map is on. */
     static void assignTextureUnits(ShaderProgram shader) {
         shader.use();
@@ -44,6 +50,15 @@ final class MaterialBinder {
         shader.setFloat("uOpacity", material.opacity());
         shader.setFloat("uMetallic", material.metallic());
         shader.setFloat("uRoughness", material.roughness());
+        shader.setFloat("uSpecular", material.specular());
+        shader.setFloat("uSpecularTint", material.specularTint());
+        shader.setFloat("uSubsurface", material.subsurface());
+        shader.setFloat("uAnisotropic", material.anisotropic());
+        shader.setFloat("uAnisotropicRotation", material.anisotropicRotation());
+        shader.setVec3("uSheen", material.sheenColor().scale(material.sheen()));
+        shader.setFloat("uSheenRoughness", material.sheenRoughness());
+        shader.setFloat("uClearcoat", material.clearcoat());
+        shader.setFloat("uClearcoatRoughness", material.clearcoatRoughness());
         shader.setVec3("uEmission", material.emissiveColor().scale(material.emissiveStrength()));
         shader.setFloat("uNormalStrength", material.normalStrength());
         shader.setFloat("uOcclusionStrength", material.occlusionStrength());

@@ -34,6 +34,7 @@ final class ScenePass implements AutoCloseable {
     private final ShadowMaps shadows;
     private final EnvironmentPass environment = new EnvironmentPass();
     private ShaderProgram shader;
+    private ShaderProgram simpleShader; // the same for materials that MaterialBinder.isSimple, but faster
     private String shaderName;
 
     ScenePass(GpuResourceCache resources, String shaderName) {
@@ -54,8 +55,10 @@ final class ScenePass implements AutoCloseable {
             return;
         }
         ShaderProgram next;
+        ShaderProgram nextSimple;
         try {
             next = ShaderLibrary.loadSceneShader(resolved);
+            nextSimple = ShaderLibrary.loadSimpleSceneShader(resolved);
         } catch (RuntimeException e) {
             if (shader == null) {
                 throw e;
@@ -65,12 +68,16 @@ final class ScenePass implements AutoCloseable {
         }
         if (shader != null) {
             shader.close();
+            simpleShader.close();
         }
         shader = next;
+        simpleShader = nextSimple;
         shaderName = resolved;
-        MaterialBinder.assignTextureUnits(shader);
-        ShadowMaps.assignTextureUnits(shader);
-        EnvironmentPass.assignTextureUnits(shader);
+        for (ShaderProgram program : List.of(shader, simpleShader)) {
+            MaterialBinder.assignTextureUnits(program);
+            ShadowMaps.assignTextureUnits(program);
+            EnvironmentPass.assignTextureUnits(program);
+        }
         nodeMaterials.setSceneShader(resolved + ".frag", program -> {
             ShadowMaps.assignTextureUnits(program);
             EnvironmentPass.assignTextureUnits(program);
@@ -94,7 +101,7 @@ final class ScenePass implements AutoCloseable {
         environment.drawBackground(scene.environment(), camera, target.aspectRatio());
 
         culler.update(viewProjection);
-        // Every program that draws in this pass, the plain one and those of node materials, needs these.
+        // Every program that draws in this pass, the plain ones and those of node materials, needs these.
         Consumer<ShaderProgram> frameUniforms = program -> {
             program.setMat4("uViewProjection", viewProjection);
             program.setVec3("uCameraPosition", camera.position());
@@ -103,8 +110,10 @@ final class ScenePass implements AutoCloseable {
             shadows.bind(program, camera);
             environment.bind(program, scene.environment());
         };
-        shader.use();
-        frameUniforms.accept(shader);
+        for (ShaderProgram program : List.of(shader, simpleShader)) {
+            program.use();
+            frameUniforms.accept(program);
+        }
         nodeMaterials.beginPass(NodeMaterials.Pass.SCENE, frameUniforms);
 
         // Opaque (and alpha-masked) objects first, in scene order. Then transparent objects from
@@ -155,7 +164,7 @@ final class ScenePass implements AutoCloseable {
         }
         ShaderProgram program = nodeMaterials.program(item.material()); // null: no graph, or it does not compile
         if (program == null) {
-            program = shader;
+            program = MaterialBinder.isSimple(item.material()) ? simpleShader : shader;
             program.use();
             materials.bind(program, item.material());
         } else {
@@ -185,6 +194,7 @@ final class ScenePass implements AutoCloseable {
     @Override
     public void close() {
         shader.close();
+        simpleShader.close();
         nodeMaterials.close();
         shadows.close();
         environment.close();
