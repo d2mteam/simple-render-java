@@ -2,7 +2,7 @@ plugins {
     id 'java-library'
 }
 
-// No OpenGL, no JavaFX, no plugin loader: only data.
+// No OpenGL, no JavaFX: only data.
 dependencies {
     implementation 'org.slf4j:slf4j-api:2.0.13'
 }

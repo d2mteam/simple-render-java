@@ -8,14 +8,11 @@ application {
 
 dependencies {
     implementation project(':ui')
-    implementation project(':plugin-host')
     implementation 'org.slf4j:slf4j-api:2.0.13'
     runtimeOnly 'ch.qos.logback:logback-classic:1.5.13'
 }
 
 tasks.named('run', JavaExec) {
-    // Run from the repository root so "plugins/" and relative model paths resolve.
+    // Run from the repository root, so that relative model paths (--model test.obj) resolve there.
     workingDir = rootProject.projectDir
-    // PF4J loads plugins from their compiled classes, so build every project under plugins/ first.
-    dependsOn rootProject.subprojects.findAll { it.path.startsWith(':plugins:') }.collect { "${it.path}:classes" }
 }

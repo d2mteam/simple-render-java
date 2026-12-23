@@ -54,12 +54,12 @@ public final class EditorWindow {
     private final String initialShader;
     private PostProcessSettings sentPostProcess;
 
-    public EditorWindow(Engine engine, ModelLoader modelLoader, String initialShader) {
+    public EditorWindow(Engine engine, String initialShader) {
         this.engine = engine;
         this.initialShader = initialShader;
         document = new Document(engine.scene());
         viewport = new Viewport(document, status);
-        opener = new ModelOpener(modelLoader, document, viewport, status, background);
+        opener = new ModelOpener(document, viewport, status, background);
         nodeEditor = new NodeEditor(document, background, status);
         shortcuts = new Shortcuts(document, viewport, status, nodeEditor);
         addMenu = new AddMenu(document);

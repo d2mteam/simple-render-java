@@ -26,23 +26,3 @@ subprojects {
         }
     }
 }
-
-// Plugins run straight from their build/ folders (PF4J development mode). Each one gets its
-// own libraries copied to build/plugin-libs, where the plugin loader finds them.
-// Libraries the application already provides are left out so both sides share them.
-configure(subprojects.findAll { it.path.startsWith(':plugins:') }) {
-    plugins.withType(JavaPlugin).configureEach {
-        def pluginLibs = tasks.register('pluginLibs', Sync) {
-            from {
-                configurations.runtimeClasspath.incoming.artifactView {
-                    componentFilter { id ->
-                        !(id instanceof ProjectComponentIdentifier) &&
-                                !(id instanceof ModuleComponentIdentifier && id.group in ['org.pf4j', 'org.slf4j', 'org.lwjgl'])
-                    }
-                }.files
-            }
-            into layout.buildDirectory.dir('plugin-libs')
-        }
-        tasks.named('classes') { dependsOn pluginLibs }
-    }
-}

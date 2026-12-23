@@ -12,14 +12,13 @@ Mục tiêu của project: **đơn giản, dễ đọc, kiến trúc rõ ràng**
   va chạm sàn; có mẫu lửa, khói, tia lửa, tuyết.
 - **Hậu kỳ:** HDR, tone mapping (ACES, AgX, Reinhard), bloom, SSAO, FXAA, depth of field, motion blur.
 - **Editor:** danh sách object, bảng thuộc tính, click để chọn, phím G / R / S, undo / redo, xuất PNG.
-- **Nạp model** OBJ + MTL và glTF / GLB (có Draco) qua plugin.
+- **Nạp model** OBJ + MTL và glTF / GLB (có Draco).
 
 ## Module
 
 ```
 app ──► ui ──► engine ──► render ──► core
- └────► plugin-host ──► plugin-api ──► core
-              plugins ──────┘
+         └───► importer ─────────────┘
 ```
 
 | Module | Việc duy nhất |
@@ -27,13 +26,12 @@ app ──► ui ──► engine ──► render ──► core
 | `core` | Dữ liệu: mesh, vật liệu, texture, đèn, hạt, scene. Không OpenGL, không JavaFX |
 | `render` | Vẽ một `SceneSnapshot` bằng OpenGL |
 | `engine` | Giữ render thread; là phần render duy nhất UI được gọi |
-| `plugin-api` / `plugin-host` | Interface cho plugin / phần nạp plugin (PF4J) |
+| `importer` | Đọc file model (OBJ + MTL, glTF / GLB) thành mesh và vật liệu của `core` |
 | `ui` | Editor JavaFX |
-| `app` | Hàm `main`, nối các phần lại |
-| `plugins/obj-plugin`, `plugins/gltf-plugin` | Importer, chỉ thấy `plugin-api` |
+| `app` | Hàm `main`: mở engine và editor |
 
 Mỗi module chỉ thấy những module nó khai báo trong `build.gradle`, nên import sai chiều (ví dụ `ui` gọi thẳng `render`,
-hay plugin gọi `engine`) thì Gradle báo lỗi biên dịch ngay.
+hay `importer` gọi `engine`) thì Gradle báo lỗi biên dịch ngay.
 
 ## Chạy
 

@@ -15,8 +15,7 @@ Tài liệu này giải thích các module, dữ liệu, một frame chạy ra s
 
 ```
 app ──► ui ──► engine ──► render ──► core
- └────► plugin-host ──► plugin-api ──► core
-              plugins ──────┘
+         └───► importer ─────────────┘
 ```
 
 | Module | Nội dung chính | Được dùng |
@@ -24,12 +23,11 @@ app ──► ui ──► engine ──► render ──► core
 | `core` | `math` (`Vector3f`, `Matrix4f`, `Rotations`, `Ray`), `asset` (`MeshData`, `MaterialData`, `TextureData`, `ProceduralTexture`, `HdrImage`, `PrimitiveMeshes`), `asset.node` (`NodeGraph`, `ShaderNode`, `NodeType`, `MaterialNodes`), `particle` (`EmitterSettings`, `ParticleSystem`), `scene` (`Scene`, `SceneObject`, `Light`, `Environment`, `Camera`, `Picker`, `PostProcessSettings`) | slf4j |
 | `render` | `Renderer` và các pass, `render.gl` (wrapper OpenGL mỏng), `render.nodes` (sinh GLSL từ node), shader GLSL | `core`, LWJGL |
 | `engine` | `Engine`, `EngineHost`, `EngineConfig`, `CapturedImage` | `core`; `render` chỉ là `implementation` nên UI không thấy |
-| `plugin-api` | `ModelImporter` (extension point PF4J) | `core`, PF4J |
-| `plugin-host` | `ModelImportService`: nạp plugin, chọn importer theo đuôi file | `plugin-api` |
-| `ui` | Editor JavaFX: `EditorWindow`, `viewport/`, `panel/`, `nodes/` (node editor), `edit/` (undo), `widget/` | `engine`, JavaFX |
-| `app` | `Main`, `SimpleRenderApp`, `LaunchOptions`, `PluginModelLoader` | `ui`, `plugin-host` |
+| `importer` | `ModelImporters` (chọn importer theo đuôi file), `ModelImporter`, `importer.obj`, `importer.gltf` | `core`, gson, GraalJS + GraalWasm (giải nén Draco) |
+| `ui` | Editor JavaFX: `EditorWindow`, `viewport/`, `panel/`, `nodes/` (node editor), `edit/` (undo), `widget/` | `engine`, `importer`, JavaFX |
+| `app` | `Main`, `SimpleRenderApp`, `LaunchOptions` | `ui` |
 
-UI không biết plugin tồn tại: nó chỉ thấy interface `ui.ModelLoader`, còn `app` cài interface đó bằng `plugin-host`.
+`importer` chỉ thấy `core`, nên code đọc file không gọi được renderer hay UI.
 `ArchitectureTest` kiểm tra thêm thứ tự các package bên trong `core`: `scene ─► particle, asset ─► math`.
 
 ## 3. Dữ liệu và quy ước
@@ -155,16 +153,15 @@ bằng bộ tích luỹ, chia bước 20 ms, giới hạn 0,25 s sau khi bị kh
 blending `NORMAL` được sắp từ xa tới gần, `ADDITIVE` thì không cần sắp. Bốn kiểu hạt là SOFT, SMOKE, STREAK, FLAKE.
 Các mẫu có sẵn nằm ở `EmitterPreset`.
 
-## 10. Plugin
+## 10. Đọc file model
 
-Mỗi thư mục trong `plugins/` có `plugin.properties` là một plugin. PF4J nạp nó ở chế độ development từ `build/classes`,
-cùng các thư viện mà task `pluginLibs` chép vào `build/plugin-libs`. Plugin hỏng hay file lỗi không làm sập app:
-`ModelImportService` ghi log và ném `ModelImportException` có tên file kèm lý do.
+`ModelImporters` giữ sẵn các importer và chọn theo đuôi file. File lỗi, kể cả khi thiếu thư viện, không làm sập app:
+nó ghi log và ném `ModelImportException` có tên file kèm lý do, rồi editor hiện lý do đó trên thanh trạng thái.
 
-| Plugin | Đọc được |
+| Importer | Đọc được |
 | --- | --- |
-| `obj-plugin` | OBJ: nhiều object / group / `usemtl`, n-gon (kể cả đa giác lõm), chỉ số âm, tự sinh normal và UV khi thiếu; MTL: các giá trị Phong được đổi sang PBR, các map kèm tuỳ chọn `-s -o -bm` |
-| `gltf-plugin` | glTF / GLB: cây node, accessor sparse, Draco, vật liệu PBR, `KHR_texture_transform`, `KHR_materials_emissive_strength`, `KHR_materials_unlit` |
+| `importer.obj` | OBJ: nhiều object / group / `usemtl`, n-gon (kể cả đa giác lõm), chỉ số âm, tự sinh normal và UV khi thiếu; MTL: các giá trị Phong được đổi sang PBR, các map kèm tuỳ chọn `-s -o -bm` |
+| `importer.gltf` | glTF / GLB: cây node, accessor sparse, Draco, vật liệu PBR, `KHR_texture_transform`, `KHR_materials_emissive_strength`, `KHR_materials_unlit` |
 
 Chưa hỗ trợ: animation, skinning, morph target.
 
@@ -175,8 +172,8 @@ Chưa hỗ trợ: animation, skinning, morph target.
 - **Thêm hiệu ứng hậu kỳ:** thêm field vào `PostProcessSettings` (và vào `copy()`, test sẽ báo nếu quên), xử lý trong
   `PostProcessPass` hoặc một pass mới, thêm control trong `ui/panel/RenderProperties`.
 - **Thêm pass:** tạo class `XxxPass` trong `render` (có `render(...)` và `close()`), gọi nó trong `Renderer.render()`.
-- **Thêm định dạng model:** tạo plugin mới trong `plugins/`, implement `ModelImporter`, đánh dấu `@Extension`, thêm
-  `plugin.properties` và `include` trong `settings.gradle`. Plugin chỉ được phụ thuộc `plugin-api`.
+- **Thêm định dạng model:** tạo package mới trong `importer` (ví dụ `importer.fbx`), implement `ModelImporter`, rồi
+  thêm nó vào danh sách trong `ModelImporters`.
 - **Thêm loại node:** thêm một hằng vào `NodeType` (category, socket, setting, Javadoc ghi công thức), rồi viết GLSL cho
   nó trong class `render.nodes.<Category>Nodes` tương ứng (thiếu thì lúc sinh shader sẽ báo lỗi). Menu Shift + A tự
   có node mới.

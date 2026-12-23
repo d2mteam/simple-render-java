@@ -1,5 +1,6 @@
 package com.simplerender.ui;
 
+import com.simplerender.importer.ModelImporters;
 import com.simplerender.math.Vector3f;
 import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
@@ -18,14 +19,13 @@ import javafx.stage.Window;
 
 /** "Open model…": reads a model file in the background and adds its objects to the scene. */
 final class ModelOpener {
-    private final ModelLoader loader;
+    private final ModelImporters importers = new ModelImporters();
     private final Document document;
     private final Viewport viewport;
     private final StatusBar status;
     private final Executor executor;
 
-    ModelOpener(ModelLoader loader, Document document, Viewport viewport, StatusBar status, Executor executor) {
-        this.loader = loader;
+    ModelOpener(Document document, Viewport viewport, StatusBar status, Executor executor) {
         this.document = document;
         this.viewport = viewport;
         this.status = status;
@@ -35,7 +35,7 @@ final class ModelOpener {
     void choose(Window owner) {
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Open model");
-        List<String> patterns = loader.supportedExtensions().stream().map(extension -> "*." + extension).toList();
+        List<String> patterns = importers.supportedExtensions().stream().map(extension -> "*." + extension).toList();
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("3D models", patterns));
         File file = chooser.showOpenDialog(owner);
         if (file != null) {
@@ -46,7 +46,7 @@ final class ModelOpener {
     void open(Path path) {
         String name = path.getFileName().toString();
         status.show("Loading " + name + "…");
-        CompletableFuture.supplyAsync(() -> standOnFloor(loader.load(path)), executor)
+        CompletableFuture.supplyAsync(() -> standOnFloor(importers.load(path)), executor)
                 .whenComplete((objects, error) -> Platform.runLater(() -> {
                     if (error != null) {
                         Throwable cause = error instanceof CompletionException ? error.getCause() : error;
