@@ -56,6 +56,7 @@ public final class Engine {
     private final Queue<Capture> requestedCaptures = new ConcurrentLinkedQueue<>();
     private Size viewSize = new Size(1, 1); // render thread only
 
+    private volatile CompletableFuture<?> frameCountStart = CompletableFuture.completedFuture(null);
     private volatile boolean running;
     private Thread renderThread;
 
@@ -104,6 +105,14 @@ public final class Engine {
     }
 
     // ---- Requests from other threads --------------------------------------------------------
+
+    /**
+     * Frames rendered before {@code ready} completes do not count towards
+     * {@link EngineConfig#maxFrames()}, so an export waits for work such as loading a model.
+     */
+    public void countFramesAfter(CompletableFuture<?> ready) {
+        frameCountStart = ready;
+    }
 
     public void requestShader(String shaderName) {
         requestedShader.set(shaderName);
@@ -164,7 +173,9 @@ public final class Engine {
                     previousFrameStart = System.nanoTime(); // the simulation does not notice the pause
                 }
 
-                frameCount++;
+                if (frameCountStart.isDone()) {
+                    frameCount++;
+                }
                 if (config.maxFrames() > 0 && frameCount >= config.maxFrames()) {
                     logger.info("Rendered {} frames, stopping", frameCount);
                     finished = true;

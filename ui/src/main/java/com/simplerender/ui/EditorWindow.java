@@ -114,6 +114,11 @@ public final class EditorWindow {
         engine.requestPostProcessSettings(document.postProcess());
         sentPostProcess = document.postProcess();
         document.addListener(this::sendPostProcessSettings);
+        if (modelPath != null) {
+            engine.countFramesAfter(opener.open(modelPath));
+        } else {
+            status.show("Ready. Add something from the Add menu, or open a model.");
+        }
         engine.start(new EngineHost() {
             @Override
             public InputState pollInput() {
@@ -132,11 +137,6 @@ public final class EditorWindow {
         });
 
         viewport.focusView();
-        if (modelPath != null) {
-            opener.open(modelPath);
-        } else {
-            status.show("Ready. Add something from the Add menu, or open a model.");
-        }
     }
 
     /** Stops background work. The caller stops the engine. */

@@ -43,18 +43,25 @@ final class ModelOpener {
         }
     }
 
-    void open(Path path) {
+    /** Returns a future that completes on the JavaFX thread once the objects are in the scene, or loading failed. */
+    CompletableFuture<Void> open(Path path) {
         String name = path.getFileName().toString();
         status.show("Loading " + name + "…");
+        CompletableFuture<Void> done = new CompletableFuture<>();
         CompletableFuture.supplyAsync(() -> standOnFloor(importers.load(path)), executor)
                 .whenComplete((objects, error) -> Platform.runLater(() -> {
-                    if (error != null) {
-                        Throwable cause = error instanceof CompletionException ? error.getCause() : error;
-                        status.showError("Could not open " + name, cause);
-                        return;
+                    try {
+                        if (error != null) {
+                            Throwable cause = error instanceof CompletionException ? error.getCause() : error;
+                            status.showError("Could not open " + name, cause);
+                        } else {
+                            add(objects, name);
+                        }
+                    } finally {
+                        done.complete(null);
                     }
-                    add(objects, name);
                 }));
+        return done;
     }
 
     /** Moves a model up or down so that its lowest point touches the floor of the default scene (y = 0). */
