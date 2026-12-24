@@ -47,7 +47,7 @@ final class AnimationRows {
         Button convert = new Button("Convert to mesh");
         convert.setOnAction(event -> {
             document.change(animated(document, rows.value()).stream()
-                    .map(part -> part.stillAt(document.scene().animationTime())).toList());
+                    .map(part -> document.tree().place(part).stillAt(document.scene().animationTime())).toList());
             rows.done("Convert to mesh");
         });
         rows.add("", convert, value -> { });
@@ -73,7 +73,6 @@ final class AnimationRows {
 
     private static SceneObject withClip(SceneObject object, int clip) {
         ObjectContent.Mesh mesh = (ObjectContent.Mesh) object.content();
-        return object.withContent(new ObjectContent.Mesh(mesh.mesh(), mesh.material(), mesh.localMatrix(),
-                mesh.motion().withClip(clip)));
+        return object.withContent(mesh.withMotion(mesh.motion().withClip(clip)));
     }
 }

@@ -2,14 +2,19 @@ package com.simplerender.ui.edit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.simplerender.animation.PrimitiveArmatures;
 import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.PrimitiveMeshes;
+import com.simplerender.math.Transform;
 import com.simplerender.math.Vector3f;
+import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.Scene;
 import com.simplerender.scene.SceneObject;
-import com.simplerender.scene.Transform;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -107,6 +112,33 @@ class DocumentTest {
 
         document.setParent(List.of(group), other.id()); // it belongs to the group itself
         assertEquals(group, document.find(group.id()).orElseThrow());
+    }
+
+    @Test
+    void aMeshFollowsBonesAsLongAsItBelongsToThem() {
+        Document document = new Document(new Scene());
+        SceneObject bones = SceneObject.create("Armature", Transform.IDENTITY,
+                new ObjectContent.Bones(PrimitiveArmatures.human()));
+        SceneObject group = SceneObject.empty("Group", Transform.at(1, 0, 0));
+        SceneObject cube = SceneObject.mesh("Cube", PrimitiveMeshes.cube(1), MaterialData.DEFAULT, null)
+                .withParent(group.id());
+        document.add(List.of(bones, group, cube));
+        document.commit("Add");
+
+        document.setParent(List.of(group), bones.id()); // the cube comes along
+        SceneObject bound = document.find(cube.id()).orElseThrow();
+        assertNotNull(bound.binding());
+
+        document.setParent(List.of(bound), bones.id()); // still the same bones
+        document.commit("Set parent");
+        SceneObject moved = document.find(cube.id()).orElseThrow();
+        assertSame(bound.binding(), moved.binding());
+
+        document.setParent(List.of(moved), SceneObject.NO_PARENT);
+        document.commit("Clear parent");
+        assertNull(document.find(cube.id()).orElseThrow().binding());
+        document.undo();
+        assertSame(bound.binding(), document.find(cube.id()).orElseThrow().binding());
     }
 
     private static void move(Document document, SceneObject moved, SceneObject original) {

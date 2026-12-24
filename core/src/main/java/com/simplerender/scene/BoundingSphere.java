@@ -1,5 +1,7 @@
 package com.simplerender.scene;
 
+import com.simplerender.animation.Armature;
+import com.simplerender.animation.Bone;
 import com.simplerender.animation.MeshMotion;
 import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
@@ -14,6 +16,9 @@ public record BoundingSphere(Vector3f center, float radius) {
     private static final int MOMENTS = 12;
 
     public static BoundingSphere of(PlacedObject object) {
+        if (object.content() instanceof ObjectContent.Bones bones) {
+            return around(object, bones.armature());
+        }
         if (!(object.content() instanceof ObjectContent.Mesh mesh)) {
             return new BoundingSphere(object.position(), RADIUS_WITHOUT_MESH);
         }
@@ -22,6 +27,19 @@ public record BoundingSphere(Vector3f center, float radius) {
                 Math.max(new Vector3f(m[4], m[5], m[6]).length(), new Vector3f(m[8], m[9], m[10]).length()));
         return new BoundingSphere(Matrix4f.transformPoint(m, mesh.mesh().boundsCenter()),
                 mesh.mesh().boundsRadius() * largestScale);
+    }
+
+    /** Around the ends of all bones in their pose. */
+    private static BoundingSphere around(PlacedObject object, Armature armature) {
+        float[][] moves = armature.moves();
+        List<BoundingSphere> ends = new ArrayList<>();
+        for (int i = 0; i < moves.length; i++) {
+            float[] matrix = Matrix4f.multiply(object.world(), moves[i]);
+            Bone bone = armature.bones().get(i);
+            ends.add(new BoundingSphere(Matrix4f.transformPoint(matrix, bone.head()), 0));
+            ends.add(new BoundingSphere(Matrix4f.transformPoint(matrix, bone.tail()), 0));
+        }
+        return enclosing(ends);
     }
 
     /**

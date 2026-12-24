@@ -3,6 +3,7 @@ package com.simplerender.importer.gltf;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonDeserializer;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
@@ -70,18 +71,28 @@ final class GltfExtras {
 
     // ---- Nodes ------------------------------------------------------------------------------
 
-    /** Marks a node that only exists to slant the mesh of its parent, see {@link Slant}. */
-    static void markSlanted(JsonObject node) {
-        JsonObject content = new JsonObject();
-        content.addProperty("slanted", true);
+    /** Keeps something with a node that is being written. */
+    static void keep(JsonObject node, String name, JsonElement value) {
+        JsonObject content = kept(node);
+        content.add(name, value);
         JsonObject extras = new JsonObject();
         extras.add(KEY, content);
         node.add("extras", extras);
     }
 
+    /** All that was kept with a node, which may be nothing. */
+    static JsonObject kept(JsonObject node) {
+        return node.get("extras") instanceof JsonObject extras && extras.get(KEY) instanceof JsonObject content
+                ? content : new JsonObject();
+    }
+
+    /** Marks a node that only exists to slant the mesh of its parent, see {@link Slant}. */
+    static void markSlanted(JsonObject node) {
+        keep(node, "slanted", new JsonPrimitive(true));
+    }
+
     static boolean isSlanted(JsonObject node) {
-        return node.get("extras") instanceof JsonObject extras
-                && extras.get(KEY) instanceof JsonObject content && content.has("slanted");
+        return kept(node).has("slanted");
     }
 
     // ---- Meshes -----------------------------------------------------------------------------

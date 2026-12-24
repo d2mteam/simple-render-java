@@ -6,6 +6,7 @@ import com.simplerender.asset.ProceduralTexture;
 import com.simplerender.asset.TextureMap;
 import com.simplerender.asset.TextureSlot;
 import com.simplerender.asset.UvTransform;
+import com.simplerender.math.Transform;
 import com.simplerender.math.Vector3f;
 import java.util.List;
 

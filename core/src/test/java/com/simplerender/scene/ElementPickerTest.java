@@ -8,6 +8,7 @@ import com.simplerender.asset.PrimitiveMeshes;
 import com.simplerender.asset.polygon.Edge;
 import com.simplerender.asset.polygon.MeshSelection.Kind;
 import com.simplerender.asset.polygon.PolygonMesh;
+import com.simplerender.math.Transform;
 import com.simplerender.math.Vector3f;
 import java.util.List;
 import java.util.OptionalInt;

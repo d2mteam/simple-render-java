@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.PrimitiveMeshes;
 import com.simplerender.math.Ray;
+import com.simplerender.math.Transform;
 import com.simplerender.math.Vector3f;
 import java.util.List;
 import org.junit.jupiter.api.Test;

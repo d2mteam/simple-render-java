@@ -79,6 +79,7 @@
 .kind-mesh { -fx-background-color: #8fb3e8; }
 .kind-light { -fx-background-color: #f2cf6b; }
 .kind-emitter { -fx-background-color: #f08a65; }
+.kind-armature { -fx-background-color: #d9a3e6; }
 .kind-group { -fx-background-color: #a9adb3; }
 
 .visibility-toggle { -fx-background-color: transparent; -fx-padding: 0 4 0 4; -fx-text-fill: #d5d7da; }

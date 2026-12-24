@@ -3,6 +3,7 @@ package com.simplerender.ui;
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.nodes.NodeEditor;
 import com.simplerender.ui.panel.ObjectActions;
+import com.simplerender.ui.viewport.EditorMode;
 import com.simplerender.ui.viewport.Viewport;
 import com.simplerender.ui.widget.StatusBar;
 import java.util.Set;
@@ -16,8 +17,8 @@ import javafx.scene.input.KeyEvent;
  * Keyboard shortcuts of the whole window. They are ignored while a text field has the focus, so
  * typing a name never moves the camera or deletes an object. While the node editor has the focus or the mouse
  * is over it, it gets the keys (X deletes nodes, not objects); only undo and redo stay the window's. In Edit Mode
- * the keys mean parts of the mesh, never whole objects. The keys of the File menu work everywhere, except while
- * flying or transforming.
+ * and Pose Mode the keys mean parts of the mesh or bones, never whole objects. The keys of the File menu work
+ * everywhere, except while flying or transforming.
  */
 final class Shortcuts {
     private static final Set<KeyCode> FLY_KEYS =
@@ -93,8 +94,8 @@ final class Shortcuts {
             }
             return;
         }
-        if (viewport.editingProperty().get()) {
-            if (handleHistory(event) || ((viewport.isHovered() || isDelete(event)) && viewport.editKey(event))) {
+        if (viewport.modeProperty().get() != EditorMode.OBJECT) {
+            if (handleHistory(event) || ((viewport.isHovered() || isDelete(event)) && viewport.partKey(event))) {
                 event.consume();
             }
             return;
@@ -134,6 +135,9 @@ final class Shortcuts {
     }
 
     private boolean handleViewKey(KeyEvent event) {
+        if (viewport.modeKey(event)) {
+            return true;
+        }
         if (event.isShortcutDown() || event.isAltDown()) {
             return false;
         }
@@ -142,7 +146,6 @@ final class Shortcuts {
             case R -> viewport.startRotate();
             case S -> viewport.startScale();
             case F -> viewport.frameSelection();
-            case TAB -> viewport.toggleEditing();
             case D -> {
                 if (!event.isShiftDown()) {
                     return false;

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.MeshData;
 import com.simplerender.asset.PrimitiveMeshes;
+import com.simplerender.math.Transform;
 import com.simplerender.math.Vector3f;
 import com.simplerender.particle.EmitterPreset;
 import java.util.List;

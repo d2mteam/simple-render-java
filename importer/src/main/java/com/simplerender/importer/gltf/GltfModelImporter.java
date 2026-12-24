@@ -3,6 +3,7 @@ package com.simplerender.importer.gltf;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.MeshData;
 import com.simplerender.asset.Shape;
 import com.simplerender.importer.ModelImporter;
@@ -51,16 +52,16 @@ public final class GltfModelImporter implements ModelImporter {
             throw new IllegalStateException("Failed to read glTF file: " + path, e);
         }
 
-        Walk walk = new Walk(document);
+        JsonObject asset = document.root().getAsJsonObject("asset");
+        boolean fromHere = asset != null && asset.has("generator")
+                && asset.get("generator").getAsString().equals(GltfModelExporter.GENERATOR);
+        Walk walk = new Walk(document, fromHere);
         for (int node : rootNodes(document)) {
             walk.visit(node, -1, Matrix4f.identity());
         }
         List<ImportedNode> nodes = walk.finish();
         logger.info("Imported {} object(s) from {}", nodes.size(), path.getFileName());
-        JsonObject asset = document.root().getAsJsonObject("asset");
-        boolean placed = asset != null && asset.has("generator")
-                && asset.get("generator").getAsString().equals(GltfModelExporter.GENERATOR);
-        return new ImportedModel(nodes, placed);
+        return new ImportedModel(nodes, fromHere);
     }
 
     // ---- Scene graph ------------------------------------------------------------------------
@@ -94,14 +95,17 @@ public final class GltfModelImporter implements ModelImporter {
     /** Goes through the nodes from the top down, and collects what becomes of them. */
     private final class Walk {
         private final GltfDocument document;
+        private final boolean fromHere;
         private final GltfAnimationReader animations;
         private final GltfMaterialLoader materials;
         private final List<ImportedNode> nodes = new ArrayList<>();
         private final List<ImportedNode> moving = new ArrayList<>(); // their parents are still nodes of the file
         private final Map<Integer, Integer> numbers = new HashMap<>(); // from a node of the file to one of ours
 
-        Walk(GltfDocument document) {
+        /** @param fromHere whether this editor has written the file, so that nothing else has changed it */
+        Walk(GltfDocument document, boolean fromHere) {
             this.document = document;
+            this.fromHere = fromHere;
             animations = new GltfAnimationReader(document);
             materials = new GltfMaterialLoader(document);
         }
@@ -124,8 +128,9 @@ public final class GltfModelImporter implements ModelImporter {
             JsonObject mesh = node.has("mesh") ? document.object("meshes", node.get("mesh").getAsInt()) : null;
             String name = name(node, mesh);
             List<ImportedNode> parts = parts(nodeIndex, index, mesh, name, world);
-            ObjectContent own = parts.size() == 1 ? parts.getFirst().content() : null;
-            boolean seen = !parts.isEmpty() || animations.isHolder(nodeIndex);
+            ObjectContent own = parts.size() == 1 ? parts.getFirst().content()
+                    : fromHere ? GltfBones.bones(node) : null;
+            boolean seen = own != null || !parts.isEmpty() || animations.isHolder(nodeIndex);
             nodes.add(null); // its place, before its children
             if (parts.size() > 1) {
                 nodes.addAll(parts);
@@ -175,6 +180,12 @@ public final class GltfModelImporter implements ModelImporter {
                 if (read == null) {
                     continue;
                 }
+                if (fromHere && GltfBones.isBound(document.object("nodes", nodeIndex))) {
+                    MaterialData material = materials.load(GltfDocument.intOr(primitive, "material", -1), 1);
+                    parts.add(new ImportedNode(name, parent, Matrix4f.identity(), GltfBones.bound(
+                            document.object("nodes", nodeIndex), read.mesh(), material)));
+                    continue;
+                }
                 GltfAnimationReader.Result shape =
                         animations.apply(nodeIndex, primitive, read.mesh(), read.decoded());
                 boolean moves = shape.matrix() != null;
@@ -185,7 +196,7 @@ public final class GltfModelImporter implements ModelImporter {
                         moves ? shape.matrix() : Matrix4f.identity(),
                         new ObjectContent.Mesh(shape.mesh(),
                                 materials.load(GltfDocument.intOr(primitive, "material", -1), scale),
-                                Matrix4f.identity(), shape.motion())));
+                                Matrix4f.identity()).withMotion(shape.motion())));
             }
             return parts;
         }

@@ -6,12 +6,12 @@ import com.simplerender.importer.ModelImporter.ImportedModel;
 import com.simplerender.importer.ModelImporter.ImportedNode;
 import com.simplerender.importer.gltf.GltfModelImporter;
 import com.simplerender.importer.obj.ObjModelImporter;
+import com.simplerender.math.Transform;
 import com.simplerender.math.Vector3f;
 import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.PlacedObject;
 import com.simplerender.scene.SceneObject;
 import com.simplerender.scene.SceneTree;
-import com.simplerender.scene.Transform;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -88,8 +88,7 @@ public final class ModelImporters {
             return object;
         }
         ObjectContent.Mesh mesh = (ObjectContent.Mesh) object.content();
-        return object.withContent(new ObjectContent.Mesh(mesh.mesh(), mesh.material(), mesh.localMatrix(),
-                motion.withClip(index.getAsInt())));
+        return object.withContent(mesh.withMotion(motion.withClip(index.getAsInt())));
     }
 
     /** Puts the objects into a new one, unless they already belong to one of them. */

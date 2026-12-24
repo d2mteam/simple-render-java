@@ -111,6 +111,17 @@ final class GltfAnimationWriter {
     }
 
     /**
+     * Writes a mesh with a skin whose node is written elsewhere, and that no clip moves.
+     *
+     * @return the numbers of its glTF mesh and of its skin
+     */
+    int[] addSkinned(SceneObject object, ObjectContent.Mesh content) {
+        Nodes nodes = nodesFor(content.motion().rig(), object, content.motion());
+        nodes.shown = true;
+        return new int[] { mesh(object.name(), content), skin(nodes, content.motion().skin()) };
+    }
+
+    /**
      * Writes the animations.
      *
      * @param place gets the id of an object, or {@link SceneObject#NO_PARENT}, and a node that belongs in it

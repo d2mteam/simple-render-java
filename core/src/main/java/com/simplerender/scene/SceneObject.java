@@ -1,9 +1,11 @@
 package com.simplerender.scene;
 
+import com.simplerender.animation.Binding;
 import com.simplerender.animation.MeshMotion;
 import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.MeshData;
 import com.simplerender.math.Matrix4f;
+import com.simplerender.math.Transform;
 import com.simplerender.math.Vector3f;
 import com.simplerender.particle.EmitterSettings;
 import java.util.concurrent.atomic.AtomicLong;
@@ -53,7 +55,7 @@ public record SceneObject(long id, long parent, String name, boolean visible, Tr
             MeshMotion motion) {
         Vector3f position = new Vector3f(matrix[12], matrix[13], matrix[14]);
         return create(name, Transform.IDENTITY.withPosition(position), new ObjectContent.Mesh(mesh, material,
-                withoutTranslation(matrix), motion.withOrigin(position)));
+                withoutTranslation(matrix)).withMotion(motion.withOrigin(position)));
     }
 
     public static SceneObject light(String name, Transform transform, Light light) {
@@ -71,7 +73,9 @@ public record SceneObject(long id, long parent, String name, boolean visible, Tr
 
     /** A second object with the same settings and the same parent. */
     public SceneObject duplicate(String name) {
-        return new SceneObject(NEXT_ID.getAndIncrement(), parent, name, visible, transform, content);
+        return new SceneObject(NEXT_ID.getAndIncrement(), parent, name, visible, transform,
+                content instanceof ObjectContent.Mesh mesh && mesh.binding() != null
+                        ? mesh.withBinding(mesh.binding().copy()) : content);
     }
 
     /** Belongs to another object from now on, with the same transform; see also {@link SceneTree#moveTo}. */
@@ -116,6 +120,11 @@ public record SceneObject(long id, long parent, String name, boolean visible, Tr
         return content instanceof ObjectContent.Mesh mesh ? mesh.motion() : null;
     }
 
+    /** What ties a mesh to the bones that it belongs to, or {@code null}. */
+    public Binding binding() {
+        return content instanceof ObjectContent.Mesh mesh ? mesh.binding() : null;
+    }
+
     /** Whether this is a mesh that a clip moves. */
     public boolean isAnimated() {
         return content instanceof ObjectContent.Mesh mesh && mesh.motion() != null && mesh.motion().clip() >= 0;
@@ -123,7 +132,8 @@ public record SceneObject(long id, long parent, String name, boolean visible, Tr
 
     /**
      * This object as it looks at a time on the animation clock: an animated mesh is deformed and moved, so that the
-     * mesh and its local matrix are those of that moment. Anything else is returned unchanged.
+     * mesh and its local matrix are those of that moment. Anything else is returned unchanged; what bones do to a
+     * mesh depends on other objects, see {@link PlacedObject#shownAt}.
      */
     public SceneObject shownAt(double seconds) {
         if (!isAnimated()) {
@@ -132,21 +142,7 @@ public record SceneObject(long id, long parent, String name, boolean visible, Tr
         ObjectContent.Mesh mesh = (ObjectContent.Mesh) content;
         MeshMotion.Posed posed = mesh.motion().pose(seconds);
         MeshData shown = posed.mesh() == null ? mesh.mesh() : posed.mesh();
-        return withContent(new ObjectContent.Mesh(shown, mesh.material(), posed.matrix(), mesh.motion()));
-    }
-
-    /**
-     * This object with the pose of a time on the animation clock as its ordinary mesh, which does not move any more.
-     * It stays where it is.
-     */
-    public SceneObject stillAt(double seconds) {
-        if (motion() == null) {
-            return this;
-        }
-        ObjectContent.Mesh shown = (ObjectContent.Mesh) shownAt(seconds).content;
-        float[] matrix = Matrix4f.multiply(transform.matrix(), shown.localMatrix());
-        return withContent(new ObjectContent.Mesh(shown.mesh().still(), shown.material(), Matrix4f.identity()))
-                .withMatrix(matrix);
+        return withContent(new ObjectContent.Mesh(shown, mesh.material(), posed.matrix()).withMotion(mesh.motion()));
     }
 
     private static float[] withoutTranslation(float[] matrix) {

@@ -1,11 +1,7 @@
-package com.simplerender.scene;
-
-import com.simplerender.math.Matrix4f;
-import com.simplerender.math.Rotations;
-import com.simplerender.math.Vector3f;
+package com.simplerender.math;
 
 /**
- * Where an object sits in its parent, or in the world. Immutable.
+ * Where an object sits in its parent or in the world, or how a bone is posed. Immutable.
  *
  * @param rotationDegrees angles around X, Y and Z, applied in that order
  */
@@ -45,7 +41,7 @@ public record Transform(Vector3f position, Vector3f rotationDegrees, Vector3f sc
     }
 
     /** What has to come before this transform to have the effect of {@code matrix}, or {@code null} if nothing. */
-    float[] remainder(float[] matrix) {
+    public float[] remainder(float[] matrix) {
         float[] rest;
         try {
             rest = Matrix4f.multiply(Matrix4f.invert(matrix()), matrix);

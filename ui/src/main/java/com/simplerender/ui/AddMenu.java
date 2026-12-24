@@ -1,13 +1,16 @@
 package com.simplerender.ui;
 
+import com.simplerender.animation.Armature;
+import com.simplerender.animation.PrimitiveArmatures;
 import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.MeshData;
 import com.simplerender.asset.PrimitiveMeshes;
 import com.simplerender.asset.spline.PrimitiveSplines;
+import com.simplerender.math.Transform;
 import com.simplerender.particle.EmitterPreset;
 import com.simplerender.scene.Light;
+import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
-import com.simplerender.scene.Transform;
 import com.simplerender.ui.edit.Document;
 import java.util.List;
 import java.util.function.Supplier;
@@ -15,7 +18,10 @@ import javafx.scene.control.Menu;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 
-/** The "Add" menu: meshes, lights, particle emitters and more. New objects appear near the middle of the scene. */
+/**
+ * The "Add" menu: meshes, lights, particle emitters, armatures and more. New objects appear near the middle of the
+ * scene.
+ */
 final class AddMenu {
     private final Document document;
     private final MenuButton button = new MenuButton("Add");
@@ -49,7 +55,10 @@ final class AddMenu {
             item(particles, name, () -> SceneObject.emitter(document.uniqueName(name, List.of()),
                     Transform.at(0.0f, 0.05f, 0.0f), preset.settings()));
         }
-        button.getItems().addAll(meshes, curves, patches, lights, particles, item("Empty",
+        Menu armatures = new Menu("Armature");
+        armature(armatures, "Single bone", PrimitiveArmatures::single);
+        armature(armatures, "Human", PrimitiveArmatures::human);
+        button.getItems().addAll(meshes, curves, patches, lights, particles, armatures, item("Empty",
                 () -> SceneObject.empty(document.uniqueName("Empty", List.of()), Transform.IDENTITY)));
     }
 
@@ -66,6 +75,11 @@ final class AddMenu {
     private void light(Menu menu, String name, Light.Type type, float height) {
         item(menu, name, () -> SceneObject.light(document.uniqueName(name, List.of()),
                 Transform.at(0.0f, height, 0.0f), Light.defaults(type)));
+    }
+
+    private void armature(Menu menu, String name, Supplier<Armature> bones) {
+        item(menu, name, () -> SceneObject.create(document.uniqueName("Armature", List.of()), Transform.IDENTITY,
+                new ObjectContent.Bones(bones.get())));
     }
 
     private void item(Menu menu, String name, Supplier<SceneObject> create) {

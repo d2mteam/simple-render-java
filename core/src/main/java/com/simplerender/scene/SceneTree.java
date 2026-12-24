@@ -1,5 +1,6 @@
 package com.simplerender.scene;
 
+import com.simplerender.animation.Binding;
 import com.simplerender.math.Matrix4f;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -68,6 +69,38 @@ public final class SceneTree {
         return Optional.ofNullable(objects.get(object.parent()));
     }
 
+    /** The bones that bend an object if it is a mesh bound to some: the closest ones that it belongs to. */
+    public Optional<SceneObject> armature(SceneObject object) {
+        Optional<SceneObject> above = parent(object);
+        while (above.isPresent() && !(above.get().content() instanceof ObjectContent.Bones)) {
+            above = parent(above.get());
+        }
+        return above;
+    }
+
+    /**
+     * A mesh that follows the bones that it belongs to from now on. It loses such a tie if it belongs to none;
+     * anything else, and a mesh that already moves by itself, stays as it is.
+     *
+     * @param bone the only one to follow, or {@link Binding#ALL_BONES}
+     */
+    public SceneObject bound(SceneObject object, int bone) {
+        if (!(object.content() instanceof ObjectContent.Mesh mesh) || mesh.motion() != null) {
+            return object;
+        }
+        Binding binding = null;
+        Optional<SceneObject> armature = armature(object);
+        if (armature.isPresent()) {
+            try {
+                binding = new Binding(Matrix4f.multiply(Matrix4f.invert(world(armature.get().id())),
+                        place(object).modelMatrix()), bone);
+            } catch (ArithmeticException e) {
+                // The bones are scaled to nothing: there is nothing to follow.
+            }
+        }
+        return object.withContent(mesh.withBinding(binding));
+    }
+
     /** An object and everything below it, parents before their children. */
     public List<SceneObject> branch(SceneObject top) {
         List<SceneObject> branch = new ArrayList<>(List.of(top));
@@ -101,13 +134,16 @@ public final class SceneTree {
 
     /**
      * Some objects with all that belongs to them, but without what they belong to themselves. They stay where they
-     * are in the world.
+     * are in the world, and meshes whose bones are not among them keep the shape that those have given them.
      */
     public List<SceneObject> cutOut(Collection<SceneObject> some) {
         List<SceneObject> result = new ArrayList<>();
         for (SceneObject top : topmost(some)) {
             List<SceneObject> branch = branch(top);
-            branch.set(0, moveTo(top, SceneObject.NO_PARENT));
+            branch.replaceAll(object -> object.binding() == null
+                    || armature(object).filter(bones -> isInBranch(bones.id(), top)).isPresent()
+                    ? object : place(object).stillAt(0));
+            branch.set(0, moveTo(branch.getFirst(), SceneObject.NO_PARENT));
             result.addAll(branch);
         }
         return result;
@@ -132,12 +168,18 @@ public final class SceneTree {
 
     /** Where an object is, or would be if it were changed to this version. */
     public PlacedObject place(SceneObject object) {
-        return new PlacedObject(object, Matrix4f.multiply(world(object.parent()), object.transform().matrix()));
+        return place(object, Matrix4f.multiply(world(object.parent()), object.transform().matrix()));
+    }
+
+    private PlacedObject place(SceneObject object, float[] world) {
+        PlacedObject bones = object.binding() == null ? null
+                : armature(object).map(above -> new PlacedObject(above, world(above.id()), null)).orElse(null);
+        return new PlacedObject(object, world, bones);
     }
 
     /** All objects with their places, in the order they were given. */
     public List<PlacedObject> placed() {
-        return objects.values().stream().map(object -> new PlacedObject(object, world(object.id()))).toList();
+        return objects.values().stream().map(object -> place(object, world(object.id()))).toList();
     }
 
     /** The object as a child of another one, or without a parent, but in the same place in the world. */

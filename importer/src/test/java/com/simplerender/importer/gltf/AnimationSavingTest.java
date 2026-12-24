@@ -16,6 +16,7 @@ import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.MeshData;
 import com.simplerender.importer.ModelImporters;
 import com.simplerender.math.Matrix4f;
+import com.simplerender.math.Transform;
 import com.simplerender.math.Vector3f;
 import com.simplerender.scene.Camera;
 import com.simplerender.scene.Environment;
@@ -25,7 +26,6 @@ import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.Project;
 import com.simplerender.scene.SceneObject;
 import com.simplerender.scene.SceneTree;
-import com.simplerender.scene.Transform;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -101,7 +101,7 @@ class AnimationSavingTest {
         List<SceneObject> objects = new ArrayList<>(skinnedModel());
         objects.add(morphingModel());
         for (SceneObject object : objects) {
-            SceneObject still = object.stillAt(0.7);
+            SceneObject still = new SceneTree(List.of(object)).place(object).stillAt(0.7);
             assertNull(still.motion());
             assertArrayEquals(world(object, 0.7), world(still, 0), 1e-5f);
         }
@@ -159,8 +159,7 @@ class AnimationSavingTest {
 
     private static SceneObject playing(SceneObject object, int clip, long copy) {
         ObjectContent.Mesh mesh = (ObjectContent.Mesh) object.content();
-        return object.withContent(new ObjectContent.Mesh(mesh.mesh(), mesh.material(), mesh.localMatrix(),
-                mesh.motion().withClip(clip).withCopy(copy)));
+        return object.withContent(mesh.withMotion(mesh.motion().withClip(clip).withCopy(copy)));
     }
 
     /** Where the vertices are in the world at a time. */

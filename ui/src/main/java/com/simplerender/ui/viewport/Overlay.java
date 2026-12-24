@@ -1,5 +1,6 @@
 package com.simplerender.ui.viewport;
 
+import com.simplerender.animation.Bone;
 import com.simplerender.asset.MeshData;
 import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
@@ -22,8 +23,8 @@ import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.paint.Color;
 
 /**
- * What is drawn over the picture: icons for lights, emitters and empty objects, a box around the selected objects
- * with what belongs to them, the axis line during a move, rotation or scaling, and the rectangle while one is
+ * What is drawn over the picture: icons for lights, emitters and empty objects, bones, a box around the selected
+ * objects with what belongs to them, the axis line during a move, rotation or scaling, and the rectangle while one is
  * dragged to select something.
  *
  * <p>It uses the camera of the frame on screen, so everything stays glued to the picture.
@@ -40,11 +41,14 @@ final class Overlay {
     /** The longest part of an axis line that is worth drawing. */
     private static final float AXIS_LENGTH = 1000.0f;
 
+    private final BoneTools boneTools;
     private final Canvas canvas = new Canvas();
     /** Smallest and largest corner of a mesh, found once: {minX, minY, minZ, maxX, maxY, maxZ}. */
     private final Map<MeshData, float[]> boxes = new WeakHashMap<>();
 
-    Overlay() {
+    /** @param boneTools knows which bones are selected */
+    Overlay(BoneTools boneTools) {
+        this.boneTools = boneTools;
         canvas.setMouseTransparent(true);
         canvas.setManaged(false);
     }
@@ -70,6 +74,8 @@ final class Overlay {
                 case ObjectContent.Lamp lamp -> drawLight(gc, view, object, lamp.light(),
                         isSelected ? highlight : Colors.toUi(lamp.light().color()));
                 case ObjectContent.Emitter emitter -> drawEmitter(gc, view, object, isSelected ? highlight : EMITTER);
+                case ObjectContent.Bones bones -> new BoneView(view, object, isAtRest(object)).draw(gc,
+                        boneTools.look(object.id()).orElseGet(() -> look(bones, isSelected, holdsOthers, highlight)));
                 case ObjectContent.Empty empty -> {
                     if (hasIcon(object, tree, isSelected)) {
                         drawCross(gc, view, object, isSelected ? highlight : EMPTY);
@@ -86,12 +92,24 @@ final class Overlay {
         }
     }
 
+    private boolean isAtRest(PlacedObject object) {
+        return boneTools.mode() == EditorMode.EDIT && boneTools.object().id() == object.id();
+    }
+
+    /** How the bones of an armature that is not being changed are drawn. Those in a mesh are hardly in the way. */
+    private static BoneView.Look look(ObjectContent.Bones content, boolean selected, boolean holdsOthers,
+            Color highlight) {
+        Set<Integer> bones = content.armature().bones().stream().map(Bone::id).collect(Collectors.toSet());
+        return new BoneView.Look(holdsOthers && !selected, selected ? bones : Set.of(), null, highlight);
+    }
+
     /** Whether something is drawn at the place of the object. An empty one that holds others would only disturb. */
     static boolean hasIcon(PlacedObject object, SceneTree tree, boolean selected) {
         return switch (object.content()) {
             case ObjectContent.Mesh mesh -> false;
             case ObjectContent.Lamp lamp -> true;
             case ObjectContent.Emitter emitter -> true;
+            case ObjectContent.Bones bones -> false;
             case ObjectContent.Empty empty -> selected || tree.children(object.id()).isEmpty();
         };
     }

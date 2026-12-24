@@ -1,6 +1,8 @@
 package com.simplerender.ui.edit;
 
+import com.simplerender.animation.Binding;
 import com.simplerender.animation.MeshMotion;
+import com.simplerender.math.Transform;
 import com.simplerender.math.Vector3f;
 import com.simplerender.scene.Environment;
 import com.simplerender.scene.ObjectContent;
@@ -9,7 +11,6 @@ import com.simplerender.scene.Project;
 import com.simplerender.scene.Scene;
 import com.simplerender.scene.SceneObject;
 import com.simplerender.scene.SceneTree;
-import com.simplerender.scene.Transform;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -188,8 +189,7 @@ public final class Document {
                 copy = copy.withParent(ids.getOrDefault(original.parent(), original.parent()));
                 if (copy.content() instanceof ObjectContent.Mesh mesh && mesh.motion() != null) {
                     long number = models.computeIfAbsent(mesh.motion().copy(), old -> MeshMotion.newCopy());
-                    copy = copy.withContent(new ObjectContent.Mesh(mesh.mesh(), mesh.material(), mesh.localMatrix(),
-                            mesh.motion().withCopy(number)));
+                    copy = copy.withContent(mesh.withMotion(mesh.motion().withCopy(number)));
                 }
                 ids.put(original.id(), copy.id());
                 copies.add(copy);
@@ -214,13 +214,24 @@ public final class Document {
 
     /**
      * Makes objects belong to another one from now on, or to none ({@link SceneObject#NO_PARENT}). They stay where
-     * they are in the world. Nothing happens to those that the new parent belongs to itself.
+     * they are in the world, but meshes that come to an armature follow its bones, and those that leave it get back
+     * the shape that they have without. Nothing happens to objects that the new parent belongs to itself.
      */
     public void setParent(List<SceneObject> objects, long parent) {
-        SceneTree tree = tree();
-        change(tree.topmost(objects).stream()
-                .filter(object -> object.parent() != parent && !tree.isInBranch(parent, object))
-                .map(object -> tree.moveTo(object, parent)).toList());
+        SceneTree before = tree();
+        List<SceneObject> moved = before.topmost(objects).stream()
+                .filter(object -> object.parent() != parent && !before.isInBranch(parent, object)).toList();
+        change(moved.stream().map(object -> before.moveTo(object, parent)).toList());
+
+        SceneTree after = tree();
+        List<SceneObject> bound = new ArrayList<>();
+        for (SceneObject old : moved.stream().flatMap(top -> before.branch(top).stream()).toList()) {
+            SceneObject now = scene.find(old.id()).orElseThrow();
+            if (!before.armature(old).map(SceneObject::id).equals(after.armature(now).map(SceneObject::id))) {
+                bound.add(after.bound(now, Binding.ALL_BONES));
+            }
+        }
+        change(bound);
     }
 
     /**

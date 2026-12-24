@@ -127,6 +127,7 @@ final class MeshEditor {
         shape = null;
         mesh = null;
         document.scene().setEditOverlay(null);
+        document.scene().setAtRest(SceneObject.NO_PARENT);
         status.show("Left Edit Mode");
         listeners.forEach(Runnable::run);
     }
@@ -183,6 +184,7 @@ final class MeshEditor {
     }
 
     private void refresh() {
+        document.scene().setAtRest(object.id()); // it has its own shape, which bones may bend
         document.scene().setEditOverlay(new EditOverlay(mesh, selection, isSpline(), placed.modelMatrix()));
         listeners.forEach(Runnable::run);
     }

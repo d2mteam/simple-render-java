@@ -3,11 +3,11 @@ package com.simplerender.ui;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.simplerender.importer.gltf.ProjectFile;
+import com.simplerender.math.Transform;
 import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.Project;
 import com.simplerender.scene.Scene;
 import com.simplerender.scene.SceneObject;
-import com.simplerender.scene.Transform;
 import com.simplerender.ui.AutosaveFiles.Leftover;
 import java.nio.file.Files;
 import java.nio.file.Path;

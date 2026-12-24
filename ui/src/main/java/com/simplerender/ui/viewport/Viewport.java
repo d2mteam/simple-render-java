@@ -1,11 +1,10 @@
 package com.simplerender.ui.viewport;
 
-import com.simplerender.asset.polygon.MeshSelection;
 import com.simplerender.math.Ray;
-import com.simplerender.math.Vector3f;
 import com.simplerender.scene.BoundingSphere;
 import com.simplerender.scene.CameraSnapshot;
 import com.simplerender.scene.InputState;
+import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.Picker;
 import com.simplerender.scene.PlacedObject;
 import com.simplerender.scene.Scene;
@@ -19,8 +18,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import javafx.beans.property.ReadOnlyBooleanProperty;
-import javafx.beans.property.ReadOnlyBooleanWrapper;
+import java.util.stream.Stream;
+import javafx.beans.property.ReadOnlyObjectProperty;
+import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.geometry.Insets;
 import javafx.geometry.Point2D;
 import javafx.geometry.Pos;
@@ -36,8 +36,8 @@ import javafx.scene.layout.StackPane;
 
 /**
  * The picture of the scene with everything you can do to it: click to select, fly and orbit, and
- * move, rotate or scale the selection with the keyboard. In Edit Mode, the selection is a part of a mesh
- * instead of objects; what is special about that is in {@link MeshEditor}.
+ * move, rotate or scale the selection with the keyboard. In Edit Mode and Pose Mode, the selection is a part of a
+ * mesh or some bones instead of objects; what is special about that is in the {@link PartTools}.
  *
  * <p>Mouse and keys are handled on the JavaFX thread. Camera movement is passed on to the engine
  * with {@link #pollInput}; everything else changes the {@link Document}.
@@ -48,11 +48,7 @@ public final class Viewport {
     private static final double BOX_START = 5.0; // pixels the mouse has to be dragged to select with a rectangle
     private static final String HINTS_IDLE = "Click: select (Shift adds)   Right button + W A S D Q E: fly   "
             + "Middle button: orbit (Shift: pan)   G move   R rotate   S scale   Shift+D duplicate   "
-            + "X delete   F frame   Tab: edit mesh";
-    private static final String HINTS_EDIT = "1 2 3: mode  A all  L linked  Alt+click: loop  G R S  "
-            + "E extrude  I inset  Ctrl+B bevel  Ctrl+R loop cut  Shift+D copy  M merge  F fill  X delete  Tab: done";
-    private static final String HINTS_POINTS = "Click or drag: select (Shift adds, Ctrl+drag removes)   A all   "
-            + "G move   R rotate   S scale   E or Ctrl+click: extend   F close   X delete   Tab: done";
+            + "X delete   F frame   Tab: edit";
     private static final String HINTS_FLYING = "W A S D: fly   E: up   Q: down   Release the right button to stop";
     private static final String HINTS_TRANSFORM = "Move the mouse   X Y Z: limit to an axis   Type a number for an "
             + "exact value   Click or Enter: accept   Right click or Esc: cancel";
@@ -68,19 +64,20 @@ public final class Viewport {
     private final Scene scene;
     private final StatusBar status;
     private final FrameView frames = new FrameView(this::frameShown);
-    private final Overlay overlay = new Overlay();
     private final NavigationInput navigation = new NavigationInput();
-    private final MeshEditor editor;
-    private final EditBar editBar;
-    private final ReadOnlyBooleanWrapper editing = new ReadOnlyBooleanWrapper(false);
-    private final StackPane root = new StackPane(frames.node(), overlay.node());
+    private final PartTools.View view = new ToolView();
+    private final MeshTools meshTools;
+    private final BoneTools boneTools;
+    private final ReadOnlyObjectWrapper<EditorMode> mode = new ReadOnlyObjectWrapper<>(EditorMode.OBJECT);
+    private final Overlay overlay;
+    private final StackPane root = new StackPane();
     private CameraSnapshot camera; // of the picture on screen
     private Transformation transformation;
     private String transformationName;
     private boolean transformationShown;   // the scene has changed since the last frame came
     private boolean transformationWaiting; // the mouse has moved since then
     private double wheelTurned;            // notches that have not reached the transformation yet
-    private Point2D boxStart; // where the left button went down in Edit Mode; null if it is not held
+    private Point2D boxStart; // where the left button went down outside of Object Mode; null if it is not held
     private double mouseX;
     private double mouseY;
 
@@ -88,13 +85,15 @@ public final class Viewport {
         this.document = document;
         this.scene = document.scene();
         this.status = status;
-        editor = new MeshEditor(document, status);
-        editBar = new EditBar(editor, new EditBar.Starters(this::startExtrude, this::startInset, this::startBevel,
-                () -> startLoopCut(false), this::startMeshDuplicate), this::focusView);
-        editor.addListener(this::editorChanged);
-        StackPane.setAlignment(editBar.node(), Pos.TOP_LEFT);
-        StackPane.setMargin(editBar.node(), new Insets(8));
-        root.getChildren().add(editBar.node());
+        meshTools = new MeshTools(document, status, view, this::partsChanged);
+        boneTools = new BoneTools(document, status, view, this::partsChanged);
+        overlay = new Overlay(boneTools);
+        root.getChildren().addAll(frames.node(), overlay.node());
+        for (Region bar : List.of(meshTools.bar(), boneTools.bar())) {
+            StackPane.setAlignment(bar, Pos.TOP_LEFT);
+            StackPane.setMargin(bar, new Insets(8));
+            root.getChildren().add(bar);
+        }
         overlay.node().widthProperty().bind(root.widthProperty());
         overlay.node().heightProperty().bind(root.heightProperty());
         root.setFocusTraversable(true);
@@ -150,9 +149,7 @@ public final class Viewport {
         if (camera != null) {
             Set<Long> selected = new HashSet<>();
             document.selection().forEach(object -> selected.add(object.id()));
-            if (editor.isActive()) {
-                selected.remove(editor.object().id()); // its edges are drawn instead of a box
-            }
+            tools().ifPresent(tools -> selected.remove(tools.object().id())); // its parts are drawn instead of a box
             long activeId = document.active().map(SceneObject::id).orElse(-1L);
             overlay.draw(mapping(), scene.shownObjects(), scene.tree(), selected, activeId, transformation);
             selectionBox().ifPresent(overlay::drawSelectionBox);
@@ -222,7 +219,7 @@ public final class Viewport {
 
     /** Copies the selection and moves the copies with the mouse. */
     public void startDuplicate() {
-        if (canStart() && !document.selection().isEmpty()) {
+        if (view.canStart() && !document.selection().isEmpty()) {
             document.duplicateSelection();
             start(Transformation.Kind.MOVE, "Duplicate", ObjectTarget.of(document.tree(), document.selection()), null);
         }
@@ -250,56 +247,53 @@ public final class Viewport {
                 .map(object -> tree.place(object).shownAt(time)).toList();
     }
 
-    // ---- Edit Mode --------------------------------------------------------------------------
+    // ---- Edit Mode and Pose Mode ------------------------------------------------------------
 
-    /** Whether the shape of a mesh is being edited. */
-    public ReadOnlyBooleanProperty editingProperty() {
-        return editing.getReadOnlyProperty();
+    /** What clicks and keys are about: whole objects, or parts of one. */
+    public ReadOnlyObjectProperty<EditorMode> modeProperty() {
+        return mode.getReadOnlyProperty();
     }
 
-    /** Starts to edit the shape of the active object, or stops. */
-    public void toggleEditing() {
-        if (transformation == null) {
-            editor.toggle();
+    /** The tools for the parts of an object that is being changed; nothing in Object Mode. */
+    private Optional<PartTools> tools() {
+        return Stream.of(meshTools, boneTools).filter(tools -> tools.mode() != EditorMode.OBJECT).findFirst();
+    }
+
+    /** Starts Edit Mode or Pose Mode for the active object, or goes back to Object Mode if that is on already. */
+    public void toggleMode(EditorMode wanted) {
+        if (transformation != null) {
+            return;
+        }
+        boolean forBones = wanted == EditorMode.POSE || boneTools.mode() != EditorMode.OBJECT || document.active()
+                .filter(active -> active.content() instanceof ObjectContent.Bones).isPresent();
+        if (forBones) {
+            boneTools.toggle(wanted);
+        } else {
+            meshTools.toggle();
         }
     }
 
-    private void editorChanged() {
-        if (editing.get() != editor.isActive()) {
-            editing.set(editor.isActive());
-            boxStart = null;
-            showHints();
+    /** Tab and Ctrl+Tab. Returns whether it was one of them. */
+    public boolean modeKey(KeyEvent event) {
+        boolean isTab = event.getCode() == KeyCode.TAB && !event.isShiftDown() && !event.isAltDown();
+        if (isTab) {
+            toggleMode(event.isShortcutDown() ? EditorMode.POSE : EditorMode.EDIT);
         }
-        editBar.refresh();
+        return isTab;
     }
 
-    /** Keys during Edit Mode. Returns whether the key was used. */
-    public boolean editKey(KeyEvent event) {
-        if (event.isAltDown()) {
+    /** Keys while parts of an object are changed. Returns whether the key was used. */
+    public boolean partKey(KeyEvent event) {
+        if (modeKey(event) || tools().filter(tools -> tools.key(event)).isPresent()) {
+            return true;
+        }
+        if (event.isAltDown() || event.isShortcutDown() || event.isShiftDown()) {
             return false;
         }
-        if (event.isShortcutDown() || event.isShiftDown()) {
-            return editKeyWithModifier(event);
-        }
         switch (event.getCode()) {
-            case TAB -> toggleEditing();
-            case DIGIT1 -> editor.selectBy(MeshSelection.Kind.VERTEX);
-            case DIGIT2 -> editor.selectBy(MeshSelection.Kind.EDGE);
-            case DIGIT3 -> editor.selectBy(MeshSelection.Kind.FACE);
-            case A -> editor.selectAllOrNone();
             case G -> startMove();
             case R -> startRotate();
             case S -> startScale();
-            case E -> startExtrude();
-            case I -> startInset();
-            case F -> editor.fill();
-            case X, DELETE -> editor.delete();
-            case M -> editor.merge();
-            case L -> {
-                if (camera != null) {
-                    editor.selectLinked(mapping(), mouseX, mouseY);
-                }
-            }
             default -> {
                 return false;
             }
@@ -307,61 +301,46 @@ public final class Viewport {
         return true;
     }
 
-    /** Ctrl+B, Ctrl+R and Shift+D; other keys with Ctrl or Shift are not Edit Mode's. */
-    private boolean editKeyWithModifier(KeyEvent event) {
-        KeyCode key = event.getCode();
-        if (event.isShortcutDown() && !event.isShiftDown() && key == KeyCode.B) {
-            startBevel();
-        } else if (event.isShortcutDown() && !event.isShiftDown() && key == KeyCode.R) {
-            startLoopCut(true);
-        } else if (event.isShiftDown() && !event.isShortcutDown() && key == KeyCode.D) {
-            startMeshDuplicate();
-        } else {
-            return false;
-        }
-        return true;
-    }
-
-    private void startBevel() {
-        if (canStart()) {
-            editor.bevel().ifPresent(target -> start(Transformation.Kind.BEVEL, "Bevel", target, null));
+    private void partsChanged() {
+        EditorMode now = tools().map(PartTools::mode).orElse(EditorMode.OBJECT);
+        if (mode.get() != now) {
+            mode.set(now);
+            boxStart = null;
+            showHints();
         }
     }
 
-    /** @param atMouse whether the edge under the mouse counts; not after a click on the button */
-    private void startLoopCut(boolean atMouse) {
-        if (canStart()) {
-            editor.loopCut(atMouse ? mapping() : null, mouseX, mouseY)
-                    .ifPresent(target -> start(Transformation.Kind.LOOP_CUT, "Loop cut", target, null));
+    /** What the tools may use. */
+    private final class ToolView implements PartTools.View {
+        @Override
+        public ViewMapping mapping() {
+            return Viewport.this.mapping();
         }
-    }
 
-    private void startMeshDuplicate() {
-        if (canStart()) {
-            editor.duplicate().ifPresent(target -> start(Transformation.Kind.MOVE, "Duplicate", target, null));
+        @Override
+        public double mouseX() {
+            return mouseX;
         }
-    }
 
-    private void startExtrude() {
-        if (canStart()) {
-            editor.extrude().ifPresent(target ->
-                    start(Transformation.Kind.MOVE, "Extrude", target, target.normal().orElse(null)));
+        @Override
+        public double mouseY() {
+            return mouseY;
         }
-    }
 
-    /** Extrudes the selection straight to the mouse, so that a curve can be drawn with a click for every point. */
-    private void extrudeToMouse() {
-        editor.extrude().ifPresent(target -> {
-            Vector3f place = mapping().pointAtDepthOf(target.center(), mouseX, mouseY);
-            document.change(target.moved(place.subtract(target.center())));
-            document.commit("Extrude");
-            status.show("Extrude");
-        });
-    }
+        @Override
+        public boolean canStart() {
+            return transformation == null && camera != null && !navigation.isLooking() && boxStart == null;
+        }
 
-    private void startInset() {
-        if (canStart()) {
-            editor.inset().ifPresent(target -> start(Transformation.Kind.INSET, "Inset", target, null));
+        @Override
+        public void start(Transformation.Kind kind, String name, Transformation.Target target,
+                Transformation.Axis axis) {
+            Viewport.this.start(kind, name, target, axis);
+        }
+
+        @Override
+        public void focus() {
+            focusView();
         }
     }
 
@@ -374,35 +353,25 @@ public final class Viewport {
                 Math.abs(boxStart.getX() - mouseX), Math.abs(boxStart.getY() - mouseY)));
     }
 
-    private void selectInMesh(MouseEvent event) {
+    private void selectParts(PartTools tools, MouseEvent event) {
         Optional<Rectangle2D> box = selectionBox();
         boxStart = null;
         if (box.isPresent()) {
-            Rectangle2D b = box.get();
-            editor.box(mapping(), b.getMinX(), b.getMinY(), b.getMaxX(), b.getMaxY(), event.isShiftDown(),
-                    event.isShortcutDown());
-        } else if (event.isShortcutDown()) {
-            extrudeToMouse();
-        } else if ((event.isAltDown() || event.getClickCount() == 2) && !editor.isSpline()) {
-            editor.selectLoop(mapping(), mouseX, mouseY, event.isShiftDown());
+            tools.box(box.get(), event.isShiftDown(), event.isShortcutDown());
         } else {
-            editor.click(mapping(), mouseX, mouseY, event.isShiftDown());
+            tools.click(event);
         }
         draw();
     }
 
     // ---- Moving, rotating and scaling -------------------------------------------------------
 
-    private boolean canStart() {
-        return transformation == null && camera != null && !navigation.isLooking() && boxStart == null;
-    }
-
     private void startWithSelection(Transformation.Kind kind) {
-        if (!canStart()) {
+        if (!view.canStart()) {
             return;
         }
-        if (editor.isActive()) {
-            editor.grab().ifPresent(target -> start(kind, kind.label(), target, null));
+        if (tools().isPresent()) {
+            tools().get().grab(kind).ifPresent(target -> start(kind, kind.label(), target, null));
         } else if (!document.selection().isEmpty()) {
             start(kind, kind.label(), ObjectTarget.of(document.tree(), document.selection()), null);
         }
@@ -412,7 +381,7 @@ public final class Viewport {
             Transformation.Axis axis) {
         transformation = new Transformation(kind, target, axis, mapping(), mouseX, mouseY);
         transformationName = name;
-        editBar.node().setMouseTransparent(true); // a click on it accepts, as everywhere
+        setBarsClickable(false); // a click on them accepts, as everywhere
         wheelTurned = 0.0;
         status.showHints(switch (kind) {
             case INSET -> HINTS_INSET;
@@ -421,6 +390,11 @@ public final class Viewport {
             case MOVE, ROTATE, SCALE -> HINTS_TRANSFORM;
         });
         updateTransformation();
+    }
+
+    private void setBarsClickable(boolean clickable) {
+        meshTools.bar().setMouseTransparent(!clickable);
+        boneTools.bar().setMouseTransparent(!clickable);
     }
 
     /** A touchpad turns the wheel in small parts of a notch, which add up. */
@@ -457,7 +431,7 @@ public final class Viewport {
         status.show(changed ? transformationName : transformationName + " cancelled");
         transformation = null;
         transformationWaiting = false;
-        editBar.node().setMouseTransparent(false);
+        setBarsClickable(true);
         showHints();
         draw();
     }
@@ -474,7 +448,7 @@ public final class Viewport {
         boxStart = null; // another button takes over
         switch (event.getButton()) {
             case PRIMARY -> {
-                if (!editor.isActive()) {
+                if (tools().isEmpty()) {
                     select(event.isShiftDown());
                 } else if (camera != null) {
                     boxStart = new Point2D(mouseX, mouseY); // a click or a rectangle: the release tells
@@ -485,8 +459,9 @@ public final class Viewport {
                 root.setCursor(Cursor.NONE);
                 status.showHints(HINTS_FLYING);
             }
-            case MIDDLE -> document.active().ifPresent(object -> scene.setCameraPivot(editor.isActive()
-                    ? editor.center() : BoundingSphere.around(shown(document.selection())).center()));
+            case MIDDLE -> document.active().ifPresent(object -> scene.setCameraPivot(tools()
+                    .map(PartTools::center)
+                    .orElseGet(() -> BoundingSphere.around(shown(document.selection())).center())));
             default -> { }
         }
     }
@@ -518,7 +493,7 @@ public final class Viewport {
     private void mouseReleased(MouseEvent event) {
         remember(event);
         if (event.getButton() == MouseButton.PRIMARY && boxStart != null) {
-            selectInMesh(event);
+            tools().ifPresent(tools -> selectParts(tools, event));
         } else if (event.getButton() == MouseButton.SECONDARY) {
             navigation.setLooking(false);
             root.setCursor(Cursor.DEFAULT);
@@ -546,7 +521,7 @@ public final class Viewport {
     }
 
     private void showHints() {
-        status.showHints(!editor.isActive() ? HINTS_IDLE : editor.isSpline() ? HINTS_POINTS : HINTS_EDIT);
+        status.showHints(tools().map(PartTools::hints).orElse(HINTS_IDLE));
     }
 
     // ---- Selecting --------------------------------------------------------------------------
@@ -561,7 +536,8 @@ public final class Viewport {
         List<PlacedObject> objects = scene.shownObjects();
         Optional<Picker.Hit> mesh = Picker.pick(ray, objects);
         float meshDistance = mesh.map(Picker.Hit::distance).orElse(Float.POSITIVE_INFINITY);
-        SceneObject hit = iconAt(view, ray, meshDistance, objects).orElse(mesh.map(Picker.Hit::object).orElse(null));
+        SceneObject hit = iconAt(view, ray, meshDistance, objects).or(() -> armatureAt(view, objects, mesh.isPresent()))
+                .orElse(mesh.map(Picker.Hit::object).orElse(null));
         if (hit == null) {
             if (!add) {
                 document.select(List.of());
@@ -591,5 +567,14 @@ public final class Viewport {
             }
         }
         return Optional.ofNullable(nearest);
+    }
+
+    /** The armature with a bone at the mouse. One in a mesh gives way to the mesh when it is clicked again. */
+    private Optional<SceneObject> armatureAt(ViewMapping view, List<PlacedObject> objects, boolean meshThere) {
+        long active = document.active().map(SceneObject::id).orElse(SceneObject.NO_PARENT);
+        return objects.stream().filter(object -> object.content() instanceof ObjectContent.Bones)
+                .filter(object -> !meshThere || object.id() != active)
+                .filter(object -> new BoneView(view, object, false).boneAt(mouseX, mouseY).isPresent())
+                .map(PlacedObject::object).findFirst();
     }
 }

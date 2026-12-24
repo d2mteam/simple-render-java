@@ -28,6 +28,7 @@ public final class Scene {
     private final Map<Long, ParticleSystem> particleSystems = new HashMap<>(); // by object id
     private Environment environment = Environment.DEFAULT;
     private EditOverlay editOverlay; // null unless a mesh is being edited
+    private long atRest = SceneObject.NO_PARENT;
     private double animationTime;
     private boolean playing;
 
@@ -74,6 +75,7 @@ public final class Scene {
                         particles.add(system.snapshot());
                     }
                 }
+                case ObjectContent.Bones bones -> { }
                 case ObjectContent.Empty empty -> { }
             }
         }
@@ -106,10 +108,23 @@ public final class Scene {
      */
     public synchronized List<PlacedObject> shownObjects() {
         List<PlacedObject> shown = tree().placed().stream().filter(o -> tree().isShown(o.object())).toList();
-        // Models have many meshes: bend them side by side. Each remembers its pose until the clock moves.
-        shown.stream().filter(o -> o.object().isAnimated()).toList()
+        // Models have many meshes: bend them side by side. Each remembers its pose until something changes.
+        shown.stream().filter(o -> o.object().isAnimated() || o.bones() != null && !isAtRest(o)).toList()
                 .parallelStream().forEach(o -> o.shownAt(animationTime));
-        return shown.stream().map(o -> o.shownAt(animationTime)).toList();
+        return shown.stream().map(o -> isAtRest(o) ? o : o.shownAt(animationTime)).toList();
+    }
+
+    /**
+     * Shows a mesh as if no bones would bend it, or does so with all meshes of some bones.
+     *
+     * @param id of the mesh or the bones whose shape is being edited, or {@link SceneObject#NO_PARENT}
+     */
+    public synchronized void setAtRest(long id) {
+        atRest = id;
+    }
+
+    private boolean isAtRest(PlacedObject object) {
+        return object.bones() != null && (object.id() == atRest || object.bones().id() == atRest);
     }
 
     // ---- Objects ----------------------------------------------------------------------------

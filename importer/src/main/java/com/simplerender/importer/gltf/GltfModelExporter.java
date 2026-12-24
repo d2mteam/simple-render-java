@@ -9,6 +9,7 @@ import com.simplerender.importer.gltf.SavedAnimation.Saved;
 import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
 import com.simplerender.scene.ObjectContent;
+import com.simplerender.scene.PlacedObject;
 import com.simplerender.scene.SceneObject;
 import com.simplerender.scene.SceneTree;
 import java.io.IOException;
@@ -93,8 +94,9 @@ public final class GltfModelExporter {
             }
         }
         Map<Long, Integer> nodes = new HashMap<>(); // by object id
-        objects.stream().filter(object -> needed.contains(object.id()))
-                .forEach(object -> nodes.put(object.id(), addNode(object)));
+        GltfBones bones = new GltfBones(animations);
+        tree.placed().stream().filter(object -> needed.contains(object.id()))
+                .forEach(object -> nodes.put(object.id(), addNode(object, bones)));
         JsonArray roots = new JsonArray();
         BiConsumer<Long, Integer> place = (parent, node) -> {
             if (nodes.containsKey(parent)) {
@@ -117,10 +119,15 @@ public final class GltfModelExporter {
     }
 
     /** A node for the object without what belongs to it. Returns its number. */
-    private int addNode(SceneObject object) {
+    private int addNode(PlacedObject placed, GltfBones bones) {
+        SceneObject object = placed.object();
         JsonObject node = node(object.name(), object.transform().matrix());
         int number = file.add("nodes", node);
-        if (hasTriangles(object) && object.motion() == null) {
+        if (object.content() instanceof ObjectContent.Bones content) {
+            GltfBones.keep(node, content.armature());
+        } else if (hasTriangles(object) && placed.bones() != null) {
+            bones.addBound(placed, node);
+        } else if (hasTriangles(object) && object.motion() == null) {
             ObjectContent.Mesh content = (ObjectContent.Mesh) object.content();
             int mesh = addMesh(object.name(), content);
             if (isIdentity(content.localMatrix())) {

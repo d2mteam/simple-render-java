@@ -1,5 +1,6 @@
 package com.simplerender.scene;
 
+import com.simplerender.animation.Armature;
 import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
 
@@ -7,8 +8,9 @@ import com.simplerender.math.Vector3f;
  * An object with its place in the world, which also depends on what it belongs to. See {@link SceneTree}.
  *
  * @param world column-major matrix from the space of the object to the world
+ * @param bones the armature that bends this object, if it is a mesh bound to one, or {@code null}
  */
-public record PlacedObject(SceneObject object, float[] world) {
+public record PlacedObject(SceneObject object, float[] world, PlacedObject bones) {
     public long id() {
         return object.id();
     }
@@ -26,8 +28,40 @@ public record PlacedObject(SceneObject object, float[] world) {
         return content() instanceof ObjectContent.Mesh mesh ? Matrix4f.multiply(world, mesh.localMatrix()) : world;
     }
 
-    /** See {@link SceneObject#shownAt}. */
+    /** Column-major matrix from the space of the mesh to the space of the {@link #bones} that bend it. */
+    public float[] matrixInBones() {
+        return Matrix4f.multiply(Matrix4f.invert(bones.world), modelMatrix());
+    }
+
+    /**
+     * The object as it looks at a time on the animation clock, with the mesh as the bones or clips have bent it.
+     * Asking again gives the same mesh as long as nothing has changed.
+     */
     public PlacedObject shownAt(double seconds) {
-        return new PlacedObject(object.shownAt(seconds), world);
+        return new PlacedObject(bones == null ? object.shownAt(seconds) : bent(), world, bones);
+    }
+
+    private SceneObject bent() {
+        ObjectContent.Mesh mesh = (ObjectContent.Mesh) content();
+        Armature armature = ((ObjectContent.Bones) bones.content()).armature();
+        try {
+            return object.withContent(mesh.withMesh(mesh.binding().bend(mesh.mesh(), armature, matrixInBones())));
+        } catch (ArithmeticException e) {
+            return object; // the bones are scaled to nothing
+        }
+    }
+
+    /**
+     * The object with the pose of a time on the animation clock as its ordinary mesh, which neither clips nor bones
+     * move any more. It stays where it is.
+     */
+    public SceneObject stillAt(double seconds) {
+        if (object.motion() == null && object.binding() == null) {
+            return object;
+        }
+        ObjectContent.Mesh shown = (ObjectContent.Mesh) shownAt(seconds).content();
+        float[] matrix = Matrix4f.multiply(object.transform().matrix(), shown.localMatrix());
+        return object.withContent(new ObjectContent.Mesh(shown.mesh().still(), shown.material(), Matrix4f.identity()))
+                .withMatrix(matrix);
     }
 }

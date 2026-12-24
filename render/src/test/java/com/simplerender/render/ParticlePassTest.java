@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.PrimitiveMeshes;
+import com.simplerender.math.Transform;
 import com.simplerender.math.Vector3f;
 import com.simplerender.particle.EmitterPreset;
 import com.simplerender.scene.Camera;
@@ -14,7 +15,6 @@ import com.simplerender.scene.InputState;
 import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.Scene;
 import com.simplerender.scene.SceneObject;
-import com.simplerender.scene.Transform;
 import java.awt.image.BufferedImage;
 import org.junit.jupiter.api.Test;
 

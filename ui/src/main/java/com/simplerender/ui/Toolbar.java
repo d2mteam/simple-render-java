@@ -2,6 +2,7 @@ package com.simplerender.ui;
 
 import com.simplerender.engine.Engine;
 import com.simplerender.ui.edit.Document;
+import com.simplerender.ui.viewport.EditorMode;
 import com.simplerender.ui.viewport.Viewport;
 import java.util.List;
 import javafx.beans.property.BooleanProperty;
@@ -18,7 +19,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 
-/** The slim bar at the top: file, open, add, undo and redo, view mode, Edit Mode, node editor, export. */
+/** The slim bar at the top: file, open, add, undo and redo, view mode, Edit and Pose Mode, node editor, export. */
 final class Toolbar {
     private final HBox bar = new HBox(8);
 
@@ -47,14 +48,10 @@ final class Toolbar {
         viewMode.setValue(shaders.contains(initialShader) ? initialShader : shaders.get(0));
         viewMode.valueProperty().addListener((observable, old, name) -> engine.requestShader(name));
 
-        ToggleButton editMode = new ToggleButton("Edit Mode");
-        editMode.setTooltip(new Tooltip("Change the shape of the selected mesh (Tab)"));
-        viewport.editingProperty().addListener((observable, was, editing) -> editMode.setSelected(editing));
-        editMode.setOnAction(event -> {
-            viewport.focusView();
-            viewport.toggleEditing();
-            editMode.setSelected(viewport.editingProperty().get()); // it stays off if there is nothing to edit
-        });
+        ToggleButton editMode = mode(viewport, EditorMode.EDIT, "Edit Mode",
+                "Change the shape of the selected mesh, or where the bones of an armature are (Tab)");
+        ToggleButton poseMode = mode(viewport, EditorMode.POSE, "Pose Mode",
+                "Turn the bones of the selected armature, or of the one that the selected mesh follows (Ctrl+Tab)");
 
         ToggleButton nodes = new ToggleButton("Nodes");
         nodes.selectedProperty().bindBidirectional(showNodes);
@@ -64,12 +61,24 @@ final class Toolbar {
         bar.getChildren().addAll(fileMenu, openButton, addMenu,
                 new Separator(Orientation.VERTICAL), undoButton, redoButton,
                 new Separator(Orientation.VERTICAL), new Label("View mode"), viewMode,
-                new Separator(Orientation.VERTICAL), editMode, nodes, spacer, button("Export model…", exportModel),
-                button("Export PNG…", exportPng));
+                new Separator(Orientation.VERTICAL), editMode, poseMode, nodes, spacer,
+                button("Export model…", exportModel), button("Export PNG…", exportPng));
     }
 
     Node node() {
         return bar;
+    }
+
+    private static ToggleButton mode(Viewport viewport, EditorMode mode, String text, String help) {
+        ToggleButton button = new ToggleButton(text);
+        button.setTooltip(new Tooltip(help));
+        viewport.modeProperty().addListener((observable, was, now) -> button.setSelected(now == mode));
+        button.setOnAction(event -> {
+            viewport.focusView();
+            viewport.toggleMode(mode);
+            button.setSelected(viewport.modeProperty().get() == mode); // it stays off if there is nothing to change
+        });
+        return button;
     }
 
     private static Button button(String text, Runnable action) {

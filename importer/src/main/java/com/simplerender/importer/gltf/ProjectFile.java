@@ -14,6 +14,7 @@ import com.simplerender.asset.MeshData;
 import com.simplerender.asset.Shape;
 import com.simplerender.importer.gltf.SavedAnimation.SavedPart;
 import com.simplerender.importer.gltf.SavedAnimation.SavedRig;
+import com.simplerender.math.Transform;
 import com.simplerender.particle.EmitterPreset;
 import com.simplerender.particle.EmitterSettings;
 import com.simplerender.scene.Camera;
@@ -25,7 +26,6 @@ import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.Project;
 import com.simplerender.scene.SceneObject;
 import com.simplerender.scene.SceneTree;
-import com.simplerender.scene.Transform;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -49,7 +49,7 @@ import java.util.function.ToIntFunction;
  */
 public final class ProjectFile {
     private static final String KEY = "simpleRender";
-    private static final int VERSION = 2; // 1 had no parents
+    private static final int VERSION = 2; // 1 had neither parents nor bones
 
     private ProjectFile() {
     }
@@ -86,9 +86,13 @@ public final class ProjectFile {
                     } else {
                         json.addProperty("mesh", exporter.addMesh(object.name(), content));
                     }
+                    if (content.binding() != null) {
+                        json.add("binding", GltfBones.json(content.binding()));
+                    }
                 }
                 case ObjectContent.Lamp lamp -> json.add("light", gson.toJsonTree(lamp.light()));
                 case ObjectContent.Emitter emitter -> json.add("emitter", gson.toJsonTree(emitter.settings()));
+                case ObjectContent.Bones bones -> json.add("armature", gson.toJsonTree(bones.armature()));
                 case ObjectContent.Empty empty -> json.addProperty("group", true);
             }
             objects.add(json);
@@ -159,6 +163,8 @@ public final class ProjectFile {
             } else if (json.has("emitter")) {
                 what = new ObjectContent.Emitter(settings(gson, json.getAsJsonObject("emitter"),
                         EmitterPreset.FIRE.settings(), EmitterSettings.class));
+            } else if (json.has("armature")) {
+                what = new ObjectContent.Bones(GltfBones.armature(gson, json.getAsJsonObject("armature")));
             } else if (json.has("group")) {
                 what = new ObjectContent.Empty();
             } else {
@@ -179,7 +185,9 @@ public final class ProjectFile {
                     motion = moving.motion();
                     require(motion != null);
                 }
-                what = new ObjectContent.Mesh(data, material, localMatrix, motion);
+                ObjectContent.Mesh still = new ObjectContent.Mesh(data, material, localMatrix);
+                what = json.has("binding") ? still.withBinding(GltfBones.binding(json.get("binding")))
+                        : still.withMotion(motion);
             }
             Transform transform = settings(gson, json.getAsJsonObject("transform"), Transform.IDENTITY,
                     Transform.class);

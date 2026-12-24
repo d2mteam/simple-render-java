@@ -9,7 +9,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import javafx.collections.ListChangeListener;
 import javafx.css.PseudoClass;
@@ -44,7 +43,7 @@ public final class ObjectTree {
 
     /** What kind of thing an object is, for the letter in front of its name. */
     private enum Kind {
-        MESH("M"), LIGHT("L"), EMITTER("E"), GROUP("G");
+        MESH("M"), LIGHT("L"), EMITTER("E"), ARMATURE("A"), GROUP("G");
 
         private final String letter;
 
@@ -57,6 +56,7 @@ public final class ObjectTree {
                 case ObjectContent.Mesh mesh -> MESH;
                 case ObjectContent.Lamp lamp -> LIGHT;
                 case ObjectContent.Emitter emitter -> EMITTER;
+                case ObjectContent.Bones bones -> ARMATURE;
                 case ObjectContent.Empty empty -> GROUP;
             };
         }
@@ -71,6 +71,7 @@ public final class ObjectTree {
     }
 
     private final Document document;
+    private final ObjectActions actions;
     private final TreeItem<Entry> root = new TreeItem<>();
     private final TreeView<Entry> view = new TreeView<>(root);
     private final Map<Long, TreeItem<Entry>> items = new HashMap<>(); // by object id; they know what is unfolded
@@ -80,6 +81,7 @@ public final class ObjectTree {
 
     public ObjectTree(Document document, ObjectActions actions) {
         this.document = document;
+        this.actions = actions;
         root.setExpanded(true);
         view.setShowRoot(false);
         view.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
@@ -299,9 +301,11 @@ public final class ObjectTree {
 
     /** @param target the line that the selected objects were dropped on, or {@code null} below the last one */
     private void drop(Entry target) {
-        long parent = target == null ? SceneObject.NO_PARENT : target.id();
-        document.setParent(document.selection(), parent);
-        document.commit(target == null ? "Clear parent" : "Set parent");
-        Optional.ofNullable(items.get(parent)).ifPresent(item -> item.setExpanded(true));
+        if (target == null) {
+            actions.clearParent();
+        } else {
+            actions.makeChildren(document.selection(), document.find(target.id()).orElseThrow());
+            items.get(target.id()).setExpanded(true);
+        }
     }
 }

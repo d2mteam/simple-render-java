@@ -1,6 +1,8 @@
 package com.simplerender.ui.panel;
 
+import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
+import com.simplerender.scene.SceneTree;
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.widget.StatusBar;
 import java.util.List;
@@ -66,13 +68,31 @@ public final class ObjectActions {
             status.show("Select some objects, and last the one that they shall belong to");
             return;
         }
-        SceneObject parent = selected.getLast();
-        document.setParent(selected.subList(0, selected.size() - 1), parent.id());
-        document.commit("Set parent");
-        status.show("They belong to " + parent.name() + " now, and follow it");
+        makeChildren(selected.subList(0, selected.size() - 1), selected.getLast());
     }
 
-    private void clearParent() {
+    /** Makes objects belong to another one, as one undo step. */
+    void makeChildren(List<SceneObject> objects, SceneObject parent) {
+        document.setParent(objects, parent.id());
+        document.commit("Set parent");
+        SceneTree tree = document.tree();
+        List<SceneObject> all = objects.stream().map(object -> document.find(object.id()).orElseThrow())
+                .flatMap(object -> tree.branch(object).stream()).toList();
+        List<SceneObject> bound = all.stream().filter(object -> object.binding() != null).toList();
+        if (parent.content() instanceof ObjectContent.Bones
+                && all.stream().anyMatch(object -> object.motion() != null)) {
+            status.show("Animated meshes keep their own bones. \"Convert to mesh\" in the Object tab makes them "
+                    + "ordinary ones, which can follow others");
+        } else if (parent.content() instanceof ObjectContent.Bones && !bound.isEmpty()) {
+            status.show((bound.size() == 1 ? bound.getFirst().name() + " follows" : bound.size() + " meshes follow")
+                    + " the bones of " + parent.name() + " now. Ctrl+Tab: pose them");
+        } else {
+            status.show((objects.size() == 1 ? objects.getFirst().name() + " belongs" : "They belong")
+                    + " to " + parent.name() + " now, and will follow it");
+        }
+    }
+
+    void clearParent() {
         document.setParent(document.selection(), SceneObject.NO_PARENT);
         status.show(document.commit("Clear parent") ? "Clear parent" : "Nothing selected belongs to another object");
     }

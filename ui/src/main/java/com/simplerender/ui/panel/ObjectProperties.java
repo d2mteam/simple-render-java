@@ -1,5 +1,6 @@
 package com.simplerender.ui.panel;
 
+import com.simplerender.animation.Bone;
 import com.simplerender.animation.Rig;
 import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
@@ -15,7 +16,7 @@ import javafx.scene.layout.VBox;
 
 /**
  * The "Object" tab: name, visibility, position, rotation and scale of the active object in what it belongs to, and
- * whatever its content has (curve, material, light or emitter).
+ * whatever its content has (curve, material, light, emitter or bones).
  *
  * <p>The rows are made once for each object and kept up to date with {@link Form#refresh}; they
  * are made again only when another object, or an object of another kind, becomes active.
@@ -32,6 +33,7 @@ final class ObjectProperties {
     private long shownId = -1;
     private Class<?> shownKind;
     private Rig shownRig; // null if nothing in the object is animated
+    private List<String> shownBones; // the names of those that the object can follow
 
     ObjectProperties(Document document, Executor executor, StatusBar status, Runnable openNodes) {
         this.document = document;
@@ -66,7 +68,8 @@ final class ObjectProperties {
         info.setManaged(!info.getText().isEmpty());
         info.setVisible(info.isManaged());
         SceneObject object = active.get();
-        if (object.id() != shownId || object.content().getClass() != shownKind || rig(object) != shownRig) {
+        if (object.id() != shownId || object.content().getClass() != shownKind || rig(object) != shownRig
+                || !boneNames(object).equals(shownBones)) {
             build(object);
         } else {
             form.refresh();
@@ -78,6 +81,7 @@ final class ObjectProperties {
         shownId = id;
         shownKind = object.content().getClass();
         shownRig = rig(object);
+        shownBones = boneNames(object);
         VBox content = new VBox();
         content.getStyleClass().add("properties");
         form = new Form<>(content, () -> document.find(id).orElse(null), document::change, document::commit);
@@ -101,6 +105,9 @@ final class ObjectProperties {
         if (shownRig != null) {
             AnimationRows.addTo(form, document, shownRig);
         }
+        if (!shownBones.isEmpty()) {
+            BoneRows.addTo(form, document, BoneRows.bones(document.tree(), object));
+        }
         switch (object.content()) {
             case ObjectContent.Mesh mesh -> {
                 SplineRows.addTo(form);
@@ -109,10 +116,15 @@ final class ObjectProperties {
             }
             case ObjectContent.Lamp lamp -> LightRows.addTo(form);
             case ObjectContent.Emitter emitter -> EmitterRows.addTo(form);
+            case ObjectContent.Bones bones -> BoneRows.addHelp(form);
             case ObjectContent.Empty empty -> { }
         }
         scroll.setContent(content);
         form.refresh();
+    }
+
+    private List<String> boneNames(SceneObject object) {
+        return BoneRows.bones(document.tree(), object).stream().map(Bone::name).toList();
     }
 
     /** The rig of the first animated mesh in what belongs to the object. */
