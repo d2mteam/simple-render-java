@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.simplerender.asset.MeshData;
+import com.simplerender.asset.Shape;
 import com.simplerender.importer.ModelImporter;
 import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
@@ -60,7 +61,10 @@ public final class GltfModelImporter implements ModelImporter {
                     primitive.transform()));
         }
         logger.info("Imported {} primitive(s) from {}", primitives.size(), path.getFileName());
-        return new ImportedModel(primitives);
+        JsonObject asset = document.root().getAsJsonObject("asset");
+        boolean placed = asset != null && asset.has("generator")
+                && asset.get("generator").getAsString().equals(GltfModelExporter.GENERATOR);
+        return new ImportedModel(primitives, placed);
     }
 
     // ---- Scene graph ------------------------------------------------------------------------
@@ -103,7 +107,7 @@ public final class GltfModelImporter implements ModelImporter {
             String name = name(node, mesh);
             for (int i = 0; i < primitives.size(); i++) {
                 JsonObject primitive = primitives.get(i).getAsJsonObject();
-                MeshData data = readPrimitive(document, primitive);
+                MeshData data = readPrimitive(document, primitive, mesh);
                 if (data != null) {
                     String primitiveName = name != null && primitives.size() > 1 ? name + " " + (i + 1) : name;
                     out.add(new FoundPrimitive(primitiveName, data, GltfDocument.intOr(primitive, "material", -1),
@@ -153,7 +157,7 @@ public final class GltfModelImporter implements ModelImporter {
     // ---- Mesh primitives --------------------------------------------------------------------
 
     /** Reads one primitive's vertex data, or returns {@code null} if it cannot be used. */
-    private MeshData readPrimitive(GltfDocument document, JsonObject primitive) {
+    private MeshData readPrimitive(GltfDocument document, JsonObject primitive, JsonObject mesh) {
         JsonObject attributes = primitive.getAsJsonObject("attributes");
         boolean draco = primitive.has("extensions") && primitive.getAsJsonObject("extensions").has(DRACO);
 
@@ -204,9 +208,20 @@ public final class GltfModelImporter implements ModelImporter {
         float[] tangents = draco ? null : optionalFloats(document, attributes, "TANGENT", 4);
         if (tangents != null && tangents.length == vertexCount * 4) {
             float[][] frame = tangentFrame(tangents, normals);
-            return new MeshData(positions, normals, frame[0], frame[1], texCoords0, texCoords1, indices);
+            return new MeshData(positions, normals, frame[0], frame[1], texCoords0, texCoords1, indices,
+                    shape(mesh, positions));
         }
         return new MeshData(positions, normals, texCoords0, texCoords1, indices); // tangents are generated
+    }
+
+    /** What the mesh was made from, if this editor has saved it. */
+    private static Shape shape(JsonObject mesh, float[] positions) {
+        try {
+            return GltfExtras.shape(mesh, positions);
+        } catch (RuntimeException e) {
+            logger.warn("Could not read what a mesh was made from; it opens as triangles", e);
+            return null;
+        }
     }
 
     private static float[] optionalFloats(GltfDocument document, JsonObject attributes, String name, int size) {

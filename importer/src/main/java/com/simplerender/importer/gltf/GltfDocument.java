@@ -20,9 +20,9 @@ import java.util.Locale;
  * {@code .glb} (binary container with an embedded buffer).
  */
 final class GltfDocument {
-    private static final int GLB_MAGIC = 0x46546C67; // "glTF"
-    private static final int CHUNK_JSON = 0x4E4F534A; // "JSON"
-    private static final int CHUNK_BIN = 0x004E4942;  // "BIN\0"
+    static final int GLB_MAGIC = 0x46546C67; // "glTF"
+    static final int CHUNK_JSON = 0x4E4F534A; // "JSON"
+    static final int CHUNK_BIN = 0x004E4942;  // "BIN\0"
 
     // Accessor component types.
     private static final int BYTE = 5120;

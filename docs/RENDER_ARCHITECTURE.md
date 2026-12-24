@@ -23,7 +23,7 @@ app ──► ui ──► engine ──► render ──► core
 | `core` | `math` (`Vector3f`, `Matrix4f`, `Rotations`, `Ray`), `asset` (`MeshData`, `Shape`, `MaterialData`, `MaterialPreset`, `TextureData`, `ProceduralTexture`, `HdrImage`, `PrimitiveMeshes`), `asset.node` (`NodeGraph`, `ShaderNode`, `NodeType`, `MaterialNodes`), `asset.polygon` (`PolygonMesh`, `MeshOperations`, `MeshSelection`), `asset.spline` (`Spline`, `Interpolation`, `SplineOperations`), `particle` (`EmitterSettings`, `ParticleSystem`), `scene` (`Scene`, `SceneObject`, `Light`, `Environment`, `Camera`, `Picker`, `ElementPicker`, `PostProcessSettings`) | slf4j |
 | `render` | `Renderer` và các pass, `render.gl` (wrapper OpenGL mỏng), `render.nodes` (sinh GLSL từ node), shader GLSL | `core`, LWJGL |
 | `engine` | `Engine`, `EngineHost`, `EngineConfig`, `CapturedImage` | `core`; `render` chỉ là `implementation` nên UI không thấy |
-| `importer` | `ModelImporters` (chọn importer theo đuôi file), `ModelImporter`, `importer.obj`, `importer.gltf` | `core`, gson, GraalJS + GraalWasm (giải nén Draco) |
+| `importer` | `ModelImporters` (chọn importer theo đuôi file), `ModelImporter`, `importer.obj`, `importer.gltf` (có cả `GltfModelExporter`) | `core`, gson, GraalJS + GraalWasm (giải nén Draco) |
 | `ui` | Editor JavaFX: `EditorWindow`, `viewport/` (có Edit Mode), `panel/`, `nodes/` (node editor), `edit/` (undo), `widget/` | `engine`, `importer`, JavaFX |
 | `app` | `Main`, `SimpleRenderApp`, `LaunchOptions` | `ui` |
 
@@ -194,6 +194,16 @@ Chưa hỗ trợ: animation, skinning, morph target. Về vật liệu glTF: tra
 riêng của clearcoat, màu phản chiếu khác màu nền (chỉ giữ độ sáng của `specularColorFactor`, bỏ `specularColorTexture`),
 và phi kim phản chiếu hơn 8 %.
 
+### Ghi file GLB
+
+`GltfModelExporter` ghi mesh, vật liệu và ảnh theo đúng glTF chuẩn (`GltfMaterialWriter` làm ngược lại
+`GltfMaterialLoader`). Những gì glTF không có chỗ chứa nằm trong `extras` (`GltfExtras`): `Shape` của mesh, và toàn bộ
+`MaterialData` kể cả node. Mỗi phần kèm một checksum của dữ liệu chuẩn đi cùng nó: phần mềm khác sửa dữ liệu mà vẫn giữ
+`extras` thì checksum không khớp, và importer dùng dữ liệu chuẩn. Thêm một giá trị vào `MaterialData` thì nó tự được ghi;
+file cũ không có giá trị đó sẽ nhận giá trị của `MaterialData.DEFAULT`.
+
+File do editor ghi (nhận ra qua `asset.generator`) giữ nguyên vị trí khi mở; model khác được đặt đứng trên sàn.
+
 ## 11. Edit Mode
 
 `MeshData` là dữ liệu để vẽ: chỉ có tam giác, và một góc của khối hộp là ba đỉnh khác nhau vì ba mặt cần ba normal. Để sửa
@@ -267,7 +277,7 @@ vẽ thành ống (`Tube`); mảng có nhiều hàng.
 ## 13. Kiểm thử
 
 - `./gradlew test`: một số test nhỏ cho phần dễ sai: phép tính ma trận và góc xoay, picking, undo, mô phỏng hạt, các
-  phép sửa mesh, nội suy đường cong và mảng, đọc file `.hdr`, importer OBJ và glTF, graph node và việc sửa graph trong
+  phép sửa mesh, nội suy đường cong và mảng, đọc file `.hdr`, importer OBJ và glTF, ghi GLB rồi đọc lại, graph node và việc sửa graph trong
   editor. Ngoài ra có vài test render thật (dùng `TestRenderer`), lưu ảnh vào `render/build/renders/`;
   `NodeMaterialsTest` kiểm tra vật liệu sau *Use Nodes* cho ảnh giống vật liệu thường (sai khác trung bình dưới 1/255);
   `MaterialPresetsTest` vẽ mọi vật liệu mẫu (`material-presets.png`) và kiểm tra rằng trong một căn phòng trắng không

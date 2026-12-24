@@ -4,6 +4,8 @@ import com.simplerender.importer.ModelImporter.ImportedModel;
 import com.simplerender.importer.ModelImporter.ImportedPrimitive;
 import com.simplerender.importer.gltf.GltfModelImporter;
 import com.simplerender.importer.obj.ObjModelImporter;
+import com.simplerender.math.Vector3f;
+import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -34,8 +36,9 @@ public final class ModelImporters {
     }
 
     /**
-     * Reads a model file into scene objects, named as in the file or after the file. Blocks, so the editor calls it
-     * on a background thread.
+     * Reads a model file into scene objects, named as in the file or after the file. A model stands on the floor,
+     * unless it was saved in this editor: then it is where it was. Blocks, so the editor calls it on a background
+     * thread.
      *
      * @throws ModelImportException if no importer reads the file type, or the importer fails
      */
@@ -43,14 +46,36 @@ public final class ModelImporters {
         String fileName = String.valueOf(file.getFileName());
         ModelImporter importer = importerFor(file, fileName);
         logger.info("Importing {} with {}", file, importer.getClass().getSimpleName());
-        List<ImportedPrimitive> primitives = importWith(importer, file, fileName).primitives();
+        ImportedModel model = importWith(importer, file, fileName);
+        List<ImportedPrimitive> primitives = model.primitives();
         List<SceneObject> objects = new ArrayList<>();
         for (ImportedPrimitive primitive : primitives) {
             String name = primitive.name() != null ? primitive.name()
                     : primitives.size() == 1 ? fileName : fileName + " #" + objects.size();
             objects.add(SceneObject.mesh(name, primitive.meshData(), primitive.materialData(), primitive.transform()));
         }
-        return objects;
+        return model.placed() ? objects : standOnFloor(objects);
+    }
+
+    /** Moves a model up or down so that its lowest point touches the floor of the default scene (y = 0). */
+    private static List<SceneObject> standOnFloor(List<SceneObject> objects) {
+        float lowest = Float.POSITIVE_INFINITY;
+        for (SceneObject object : objects) {
+            if (object.content() instanceof ObjectContent.Mesh mesh) {
+                float[] m = object.modelMatrix();
+                float[] p = mesh.mesh().positions();
+                for (int i = 0; i < p.length; i += 3) {
+                    lowest = Math.min(lowest, m[1] * p[i] + m[5] * p[i + 1] + m[9] * p[i + 2] + m[13]);
+                }
+            }
+        }
+        if (!Float.isFinite(lowest)) {
+            return objects;
+        }
+        Vector3f lift = new Vector3f(0.0f, -lowest, 0.0f);
+        return objects.stream()
+                .map(o -> o.withTransform(o.transform().withPosition(o.transform().position().add(lift))))
+                .toList();
     }
 
     private ModelImporter importerFor(Path file, String fileName) {

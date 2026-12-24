@@ -1,8 +1,6 @@
 package com.simplerender.ui;
 
 import com.simplerender.importer.ModelImporters;
-import com.simplerender.math.Vector3f;
-import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.viewport.Viewport;
@@ -48,7 +46,7 @@ final class ModelOpener {
         String name = path.getFileName().toString();
         status.show("Loading " + name + "…");
         CompletableFuture<Void> done = new CompletableFuture<>();
-        CompletableFuture.supplyAsync(() -> standOnFloor(importers.load(path)), executor)
+        CompletableFuture.supplyAsync(() -> importers.load(path), executor)
                 .whenComplete((objects, error) -> Platform.runLater(() -> {
                     try {
                         if (error != null) {
@@ -62,27 +60,6 @@ final class ModelOpener {
                     }
                 }));
         return done;
-    }
-
-    /** Moves a model up or down so that its lowest point touches the floor of the default scene (y = 0). */
-    private static List<SceneObject> standOnFloor(List<SceneObject> objects) {
-        float lowest = Float.POSITIVE_INFINITY;
-        for (SceneObject object : objects) {
-            if (object.content() instanceof ObjectContent.Mesh mesh) {
-                float[] m = object.modelMatrix();
-                float[] p = mesh.mesh().positions();
-                for (int i = 0; i < p.length; i += 3) {
-                    lowest = Math.min(lowest, m[1] * p[i] + m[5] * p[i + 1] + m[9] * p[i + 2] + m[13]);
-                }
-            }
-        }
-        if (!Float.isFinite(lowest)) {
-            return objects;
-        }
-        Vector3f lift = new Vector3f(0.0f, -lowest, 0.0f);
-        return objects.stream()
-                .map(o -> o.withTransform(o.transform().withPosition(o.transform().position().add(lift))))
-                .toList();
     }
 
     private void add(List<SceneObject> objects, String name) {

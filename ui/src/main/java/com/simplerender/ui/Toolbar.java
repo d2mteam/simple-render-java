@@ -27,7 +27,8 @@ final class Toolbar {
      * @param showNodes  whether the node editor is shown; the "Nodes" toggle and other code change it
      */
     Toolbar(Engine engine, Document document, Viewport viewport, String initialShader, Node addMenu,
-            BooleanProperty showNodes, Runnable open, Runnable undo, Runnable redo, Runnable export) {
+            BooleanProperty showNodes, Runnable open, Runnable undo, Runnable redo, Runnable exportModel,
+            Runnable exportPng) {
         bar.getStyleClass().add("toolbar");
         Button openButton = button("Open model…", open);
         Button undoButton = button("Undo", undo);
@@ -61,7 +62,8 @@ final class Toolbar {
         HBox.setHgrow(spacer, Priority.ALWAYS);
         bar.getChildren().addAll(openButton, addMenu, new Separator(Orientation.VERTICAL), undoButton, redoButton,
                 new Separator(Orientation.VERTICAL), new Label("View mode"), viewMode,
-                new Separator(Orientation.VERTICAL), editMode, nodes, spacer, button("Export PNG…", export));
+                new Separator(Orientation.VERTICAL), editMode, nodes, spacer, button("Export model…", exportModel),
+                button("Export PNG…", exportPng));
     }
 
     Node node() {

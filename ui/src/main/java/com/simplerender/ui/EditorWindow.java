@@ -46,7 +46,8 @@ public final class EditorWindow {
     });
     private final Shortcuts shortcuts;
     private final AddMenu addMenu;
-    private final ExportPng export;
+    private final ExportModel exportModel;
+    private final ExportPng exportPng;
     private final ObjectList objectList;
     private final PropertiesPanel properties;
     private final NodeEditor nodeEditor;
@@ -63,7 +64,8 @@ public final class EditorWindow {
         nodeEditor = new NodeEditor(document, background, status);
         shortcuts = new Shortcuts(document, viewport, status, nodeEditor);
         addMenu = new AddMenu(document);
-        export = new ExportPng(engine, status, background);
+        exportModel = new ExportModel(document, status, background);
+        exportPng = new ExportPng(engine, status, background);
         objectList = new ObjectList(document);
         properties = new PropertiesPanel(document, background, status, () -> showNodes.set(true));
         resizeEngineWith(viewport.node());
@@ -73,7 +75,8 @@ public final class EditorWindow {
     public void show(Stage stage, Path modelPath) {
         Toolbar toolbar = new Toolbar(engine, document, viewport, initialShader, addMenu.node(), showNodes,
                 () -> opener.choose(stage), shortcuts::undo, shortcuts::redo,
-                () -> export.run(stage, (int) viewport.node().getWidth(), (int) viewport.node().getHeight()));
+                () -> exportModel.run(stage),
+                () -> exportPng.run(stage, (int) viewport.node().getWidth(), (int) viewport.node().getHeight()));
 
         SplitPane side = new SplitPane(objectList.node(), properties.node());
         side.setOrientation(javafx.geometry.Orientation.VERTICAL);

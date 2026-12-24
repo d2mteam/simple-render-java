@@ -16,8 +16,13 @@ public interface ModelImporter {
 
     /**
      * Bundle of imported primitives that make up a model file.
+     *
+     * @param placed whether they were put in their places in this editor, and must not be moved
      */
-    record ImportedModel(List<ImportedPrimitive> primitives) {
+    record ImportedModel(List<ImportedPrimitive> primitives, boolean placed) {
+        public ImportedModel(List<ImportedPrimitive> primitives) {
+            this(primitives, false);
+        }
     }
 
     /**

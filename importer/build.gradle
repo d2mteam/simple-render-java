@@ -2,7 +2,8 @@ plugins {
     id 'java-library'
 }
 
-// Reads model files into core's meshes and materials. It sees only core, so it cannot reach the renderer or the UI.
+// Reads model files into core's meshes and materials, and writes them as GLB.
+// It sees only core, so it cannot reach the renderer or the UI.
 dependencies {
     api project(':core')
     implementation 'org.slf4j:slf4j-api:2.0.13'

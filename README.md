@@ -17,7 +17,7 @@ Mục tiêu của project: **đơn giản, dễ đọc, kiến trúc rõ ràng**
   va chạm sàn; có mẫu lửa, khói, tia lửa, tuyết.
 - **Hậu kỳ:** HDR, tone mapping (ACES, AgX, Reinhard), bloom, SSAO, FXAA, depth of field, motion blur.
 - **Editor:** danh sách object, bảng thuộc tính, click để chọn, phím G / R / S, undo / redo, xuất PNG.
-- **Nạp model** OBJ + MTL và glTF / GLB (có Draco).
+- **Nạp model** OBJ + MTL và glTF / GLB (có Draco); **xuất model** ra GLB, mở lại thì sửa tiếp được.
 
 ## Module
 
@@ -31,7 +31,7 @@ app ──► ui ──► engine ──► render ──► core
 | `core` | Dữ liệu: mesh, đường cong và các phép sửa chúng, vật liệu, texture, đèn, hạt, scene. Không OpenGL, không JavaFX |
 | `render` | Vẽ một `SceneSnapshot` bằng OpenGL |
 | `engine` | Giữ render thread; là phần render duy nhất UI được gọi |
-| `importer` | Đọc file model (OBJ + MTL, glTF / GLB) thành mesh và vật liệu của `core` |
+| `importer` | Đọc file model (OBJ + MTL, glTF / GLB) thành mesh và vật liệu của `core`, và ghi chúng ra GLB |
 | `ui` | Editor JavaFX |
 | `app` | Hàm `main`: mở engine và editor |
 
@@ -100,7 +100,8 @@ Ví dụ, để làm một cái cốc từ scene mặc định: click khối *Cu
 
 Giới hạn hiện tại:
 
-- Chưa lưu được hình đã sửa ra file model: đóng editor là mất. Chỉ xuất được ảnh PNG.
+- Hình đã sửa chỉ được giữ lại khi xuất ra file (xem [Lưu và mở lại model](#lưu-và-mở-lại-model)); đóng editor thì không
+  được hỏi lưu.
 - Model đọc từ file chỉ gồm tam giác, nên mỗi mặt chọn được là một tam giác (chọn nhiều mặt rồi bấm **F** để gộp). Mesh
   trên 200.000 tam giác thì không sửa được.
 - Mặt mới có UV tự động, chiếu thẳng từ hướng mặt đó nhìn về; chưa sửa UV bằng tay được.
@@ -138,6 +139,19 @@ lấy lại).
 
 Giới hạn hiện tại: chưa có tay nắm (handle) riêng cho từng điểm như Bézier của Blender, ống có cùng một bán kính suốt
 chiều dài, và mỗi hình có nhiều nhất khoảng 100.000 mặt (nhiều hơn thì Resolution tự giảm).
+
+### Lưu và mở lại model
+
+Nút **Export model…** ghi các mesh đang chọn ra một file `.glb`; không chọn gì thì ghi mọi mesh đang hiện, kể cả sàn. Mở
+lại bằng **Open model…**: mọi thứ ở đúng chỗ cũ, mesh vẫn còn các mặt nhiều cạnh, đường cong vẫn còn điểm điều khiển, vật
+liệu vẫn còn node.
+
+Blender và các phần mềm khác cũng mở được file này, nhưng chỉ thấy những gì glTF có: tam giác và vật liệu thường. Chúng
+không thấy node (thay vào đó là các giá trị của vật liệu lúc tắt *Use Nodes*) và subsurface. Khi một map phải gộp với map
+khác (alpha vào base colour, metallic với roughness) mà hai map có tiling khác nhau, map gộp dùng tiling của map đầu.
+
+Nếu phần mềm khác đã sửa mesh hoặc vật liệu rồi lưu lại, editor lấy bản đã sửa đó, nên không còn điểm điều khiển hay node
+của phần bị sửa. File không chứa đèn, nguồn hạt, môi trường và các giá trị ở tab *Render*.
 
 ### Node editor
 

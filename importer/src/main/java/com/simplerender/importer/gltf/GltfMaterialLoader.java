@@ -47,6 +47,10 @@ final class GltfMaterialLoader {
         JsonObject found = document.object("materials", index);
         // Without a material: white, fully metallic and rough, as every property has its default.
         JsonObject material = found != null ? found : new JsonObject();
+        MaterialData saved = savedHere(material);
+        if (saved != null) {
+            return saved;
+        }
         JsonObject pbr = material.has("pbrMetallicRoughness")
                 ? material.getAsJsonObject("pbrMetallicRoughness")
                 : new JsonObject();
@@ -92,6 +96,27 @@ final class GltfMaterialLoader {
             return result.withTexture(TextureMap.EMISSIVE, baseColorTexture).withTexture(TextureMap.BASE_COLOR, null);
         }
         return withPrincipledExtensions(result, material);
+    }
+
+    /** The complete material, if this editor has saved it, or {@code null}. */
+    private MaterialData savedHere(JsonObject material) {
+        try {
+            return GltfExtras.material(material, this::imageNamed);
+        } catch (RuntimeException e) {
+            logger.warn("Could not read the extra values of a material; the standard ones are used", e);
+            return null;
+        }
+    }
+
+    private TextureData imageNamed(String name, TextureColorSpace colorSpace) {
+        JsonArray all = GltfDocument.array(document.root(), "images");
+        for (int i = 0; i < all.size(); i++) {
+            JsonObject image = all.get(i).getAsJsonObject();
+            if (image.has("name") && image.get("name").getAsString().equals(name)) {
+                return image(i, colorSpace);
+            }
+        }
+        return null;
     }
 
     /**
