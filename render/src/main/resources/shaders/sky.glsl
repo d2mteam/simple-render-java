@@ -73,10 +73,12 @@ vec3 hdri(vec3 dir) {
     float s = sin(uHdriRotation);
     vec3 d = vec3(c * dir.x - s * dir.z, dir.y, s * dir.x + c * dir.z);
     vec2 uv = vec2(atan(d.x, -d.z) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
-    // Where u wraps around from 1 to 0, the derivatives jump and the GPU would pick the smallest mipmap.
-    vec2 wrapped = vec2(fract(uv.x + 0.5) - 0.5, uv.y);
-    vec2 same = fwidth(uv.x) < fwidth(wrapped.x) ? uv : wrapped;
-    return textureGrad(uHdri, uv, dFdx(same), dFdy(same)).rgb;
+    // Where u wraps around from 1 to 0, it jumps by 1 between two pixels. The GPU would pick the smallest mipmap.
+    vec2 toRight = dFdx(uv);
+    vec2 toTop = dFdy(uv);
+    toRight.x -= round(toRight.x);
+    toTop.x -= round(toTop.x);
+    return textureGrad(uHdri, uv, toRight, toTop).rgb;
 }
 
 /** @param withSun false for lighting: the sun is a light of the scene and must not be counted twice */
