@@ -12,7 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The world being rendered: a camera, an environment and a list of objects.
+ * The world being rendered: a camera, an environment and a list of objects, some of which may belong to others.
  *
  * <p>Thread-safe: the UI thread edits objects while the engine thread calls {@link #update}
  * and {@link #snapshot} every frame. Every method is synchronized. Objects themselves are
@@ -24,6 +24,7 @@ public final class Scene {
     private final Camera camera;
     private final CameraController cameraController = new CameraController();
     private final List<SceneObject> objects = new ArrayList<>();
+    private SceneTree tree; // of the objects as they are now; null until it is needed after a change
     private final Map<Long, ParticleSystem> particleSystems = new HashMap<>(); // by object id
     private Environment environment = Environment.DEFAULT;
     private EditOverlay editOverlay; // null unless a mesh is being edited
@@ -51,7 +52,7 @@ public final class Scene {
         for (SceneObject object : objects) {
             if (object.content() instanceof ObjectContent.Emitter emitter) {
                 particleSystems.computeIfAbsent(object.id(), id -> new ParticleSystem())
-                        .update(deltaSeconds, emitter.settings(), object.modelMatrix());
+                        .update(deltaSeconds, emitter.settings(), tree().world(object.id()));
             }
         }
     }
@@ -61,10 +62,7 @@ public final class Scene {
         List<SceneSnapshot.LightItem> lights = new ArrayList<>();
         List<SceneSnapshot.MeshItem> meshes = new ArrayList<>();
         List<ParticleBatch> particles = new ArrayList<>();
-        for (SceneObject object : shownObjects()) {
-            if (!object.visible()) {
-                continue;
-            }
+        for (PlacedObject object : shownObjects()) {
             switch (object.content()) {
                 case ObjectContent.Mesh mesh ->
                         meshes.add(new SceneSnapshot.MeshItem(mesh.mesh(), mesh.material(), object.modelMatrix()));
@@ -76,6 +74,7 @@ public final class Scene {
                         particles.add(system.snapshot());
                     }
                 }
+                case ObjectContent.Empty empty -> { }
             }
         }
         return new SceneSnapshot(camera.snapshot(), environment, lights, meshes, particles, editOverlay);
@@ -102,14 +101,15 @@ public final class Scene {
     }
 
     /**
-     * The objects as they look now, in the order of {@link #objects()}: the same objects, but animated meshes are
-     * deformed and moved, for example to pick or frame them. Do not hand these back to {@link #replace}.
+     * The objects that can be seen, as they look now, in the order of {@link #objects()}: animated meshes are
+     * deformed and moved. For example to pick them. Do not hand these back to {@link #replace}.
      */
-    public synchronized List<SceneObject> shownObjects() {
+    public synchronized List<PlacedObject> shownObjects() {
+        List<PlacedObject> shown = tree().placed().stream().filter(o -> tree().isShown(o.object())).toList();
         // Models have many meshes: bend them side by side. Each remembers its pose until the clock moves.
-        objects.stream().filter(object -> object.visible() && object.isAnimated()).toList()
-                .parallelStream().forEach(object -> object.shownAt(animationTime));
-        return objects.stream().map(object -> object.shownAt(animationTime)).toList();
+        shown.stream().filter(o -> o.object().isAnimated()).toList()
+                .parallelStream().forEach(o -> o.shownAt(animationTime));
+        return shown.stream().map(o -> o.shownAt(animationTime)).toList();
     }
 
     // ---- Objects ----------------------------------------------------------------------------
@@ -117,6 +117,14 @@ public final class Scene {
     /** All objects, in the order they are listed in the editor. */
     public synchronized List<SceneObject> objects() {
         return List.copyOf(objects);
+    }
+
+    /** Which object belongs to which, as it is now. */
+    public synchronized SceneTree tree() {
+        if (tree == null) {
+            tree = new SceneTree(objects);
+        }
+        return tree;
     }
 
     public synchronized Optional<SceneObject> find(long id) {
@@ -136,16 +144,19 @@ public final class Scene {
 
     public synchronized void add(SceneObject object) {
         objects.add(object);
+        tree = null;
     }
 
     public synchronized void addAll(List<SceneObject> newObjects) {
         objects.addAll(newObjects);
+        tree = null;
         logger.info("Added {} object(s); scene now has {}", newObjects.size(), objects.size());
     }
 
     /** Puts an object at a position in the list, for example to undo {@link #remove}. */
     public synchronized void insert(int index, SceneObject object) {
         objects.add(Math.clamp(index, 0, objects.size()), object);
+        tree = null;
     }
 
     /** Swaps in an edited version of the object with the same id; does nothing if it is gone. */
@@ -153,11 +164,14 @@ public final class Scene {
         int index = indexOf(edited.id());
         if (index >= 0) {
             objects.set(index, edited);
+            tree = null;
         }
     }
 
+    /** Only this object: what belongs to it has no parent afterwards, see {@link SceneTree#branch}. */
     public synchronized void remove(long id) {
         objects.removeIf(object -> object.id() == id);
+        tree = null;
         particleSystems.remove(id);
     }
 

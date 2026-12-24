@@ -6,10 +6,11 @@ import com.simplerender.math.Vector3f;
 import com.simplerender.scene.BoundingSphere;
 import com.simplerender.scene.CameraSnapshot;
 import com.simplerender.scene.InputState;
-import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.Picker;
+import com.simplerender.scene.PlacedObject;
 import com.simplerender.scene.Scene;
 import com.simplerender.scene.SceneObject;
+import com.simplerender.scene.SceneTree;
 import com.simplerender.scene.ViewMapping;
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.widget.StatusBar;
@@ -43,7 +44,7 @@ import javafx.scene.layout.StackPane;
  */
 public final class Viewport {
     private static final double WHEEL_STEP = 40.0; // scroll units per mouse wheel notch
-    private static final double CLICK_RADIUS = 14.0; // pixels around a light's icon that count as hitting it
+    private static final double CLICK_RADIUS = 14.0; // pixels around an icon that count as hitting it
     private static final double BOX_START = 5.0; // pixels the mouse has to be dragged to select with a rectangle
     private static final String HINTS_IDLE = "Click: select (Shift adds)   Right button + W A S D Q E: fly   "
             + "Middle button: orbit (Shift: pan)   G move   R rotate   S scale   Shift+D duplicate   "
@@ -153,7 +154,7 @@ public final class Viewport {
                 selected.remove(editor.object().id()); // its edges are drawn instead of a box
             }
             long activeId = document.active().map(SceneObject::id).orElse(-1L);
-            overlay.draw(mapping(), scene.shownObjects(), selected, activeId, transformation);
+            overlay.draw(mapping(), scene.shownObjects(), scene.tree(), selected, activeId, transformation);
             selectionBox().ifPresent(overlay::drawSelectionBox);
         }
     }
@@ -223,7 +224,7 @@ public final class Viewport {
     public void startDuplicate() {
         if (canStart() && !document.selection().isEmpty()) {
             document.duplicateSelection();
-            start(Transformation.Kind.MOVE, "Duplicate", ObjectTarget.of(document.selection()), null);
+            start(Transformation.Kind.MOVE, "Duplicate", ObjectTarget.of(document.tree(), document.selection()), null);
         }
     }
 
@@ -241,10 +242,12 @@ public final class Viewport {
         scene.frameCamera(area, aspectRatio);
     }
 
-    /** The objects as they are on the screen: animated meshes in their pose of this moment. */
-    private List<SceneObject> shown(List<SceneObject> objects) {
+    /** Objects with all that belongs to them, as they are on the screen: animated meshes in their present pose. */
+    private List<PlacedObject> shown(List<SceneObject> objects) {
+        SceneTree tree = document.tree();
         double time = scene.animationTime();
-        return objects.stream().map(object -> object.shownAt(time)).toList();
+        return tree.topmost(objects).stream().flatMap(top -> tree.branch(top).stream())
+                .map(object -> tree.place(object).shownAt(time)).toList();
     }
 
     // ---- Edit Mode --------------------------------------------------------------------------
@@ -401,7 +404,7 @@ public final class Viewport {
         if (editor.isActive()) {
             editor.grab().ifPresent(target -> start(kind, kind.label(), target, null));
         } else if (!document.selection().isEmpty()) {
-            start(kind, kind.label(), ObjectTarget.of(document.selection()), null);
+            start(kind, kind.label(), ObjectTarget.of(document.tree(), document.selection()), null);
         }
     }
 
@@ -548,16 +551,17 @@ public final class Viewport {
 
     // ---- Selecting --------------------------------------------------------------------------
 
-    /** Selects what is under the mouse: a mesh, or the icon of a light or emitter. Nothing deselects. */
+    /** Selects what is under the mouse: a mesh, or the icon of something else. Nothing deselects. */
     private void select(boolean add) {
         if (camera == null) {
             return;
         }
         ViewMapping view = mapping();
         Ray ray = view.rayThrough(mouseX, mouseY);
-        Optional<Picker.Hit> mesh = Picker.pick(ray, scene.shownObjects());
+        List<PlacedObject> objects = scene.shownObjects();
+        Optional<Picker.Hit> mesh = Picker.pick(ray, objects);
         float meshDistance = mesh.map(Picker.Hit::distance).orElse(Float.POSITIVE_INFINITY);
-        SceneObject hit = iconAt(view, ray, meshDistance).orElse(mesh.map(Picker.Hit::object).orElse(null));
+        SceneObject hit = iconAt(view, ray, meshDistance, objects).orElse(mesh.map(Picker.Hit::object).orElse(null));
         if (hit == null) {
             if (!add) {
                 document.select(List.of());
@@ -569,20 +573,19 @@ public final class Viewport {
         }
     }
 
-    /** The light or emitter whose icon is closest to the mouse and not behind a mesh. */
-    private Optional<SceneObject> iconAt(ViewMapping view, Ray ray, float meshDistance) {
+    /** The object whose icon is closest to the mouse and not behind a mesh. */
+    private Optional<SceneObject> iconAt(ViewMapping view, Ray ray, float meshDistance, List<PlacedObject> objects) {
         SceneObject nearest = null;
         double nearestPixels = CLICK_RADIUS;
-        for (SceneObject object : document.objects()) {
-            if (!object.visible() || object.content() instanceof ObjectContent.Mesh) {
+        for (PlacedObject object : objects) {
+            if (!Overlay.hasIcon(object, scene.tree(), false)) { // that of a selected group is not in the way
                 continue;
             }
-            Vector3f position = object.transform().position();
-            Optional<ViewMapping.Point> point = view.project(position);
-            if (point.isPresent() && position.subtract(ray.origin()).length() < meshDistance) {
+            Optional<ViewMapping.Point> point = view.project(object.position());
+            if (point.isPresent() && object.position().subtract(ray.origin()).length() < meshDistance) {
                 double pixels = Math.hypot(point.get().x() - mouseX, point.get().y() - mouseY);
                 if (pixels < nearestPixels) {
-                    nearest = object;
+                    nearest = object.object();
                     nearestPixels = pixels;
                 }
             }

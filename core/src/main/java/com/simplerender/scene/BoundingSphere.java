@@ -13,9 +13,9 @@ public record BoundingSphere(Vector3f center, float radius) {
     /** How many moments of a clip stand for all of it. */
     private static final int MOMENTS = 12;
 
-    public static BoundingSphere of(SceneObject object) {
+    public static BoundingSphere of(PlacedObject object) {
         if (!(object.content() instanceof ObjectContent.Mesh mesh)) {
-            return new BoundingSphere(object.transform().position(), RADIUS_WITHOUT_MESH);
+            return new BoundingSphere(object.position(), RADIUS_WITHOUT_MESH);
         }
         float[] m = object.modelMatrix();
         float largestScale = Math.max(new Vector3f(m[0], m[1], m[2]).length(),
@@ -25,16 +25,15 @@ public record BoundingSphere(Vector3f center, float radius) {
     }
 
     /**
-     * A sphere around all objects and everywhere that their clips take them, judged by a few moments of each.
-     * {@code objects} must not be empty.
+     * As {@link #around}, but also with everywhere that the clips take the objects, judged by a few moments of each.
      */
-    public static BoundingSphere ofMovement(List<SceneObject> objects) {
+    public static BoundingSphere ofMovement(List<PlacedObject> objects) {
         // Only the spheres are kept: the posed meshes of all moments together could take much memory.
-        List<BoundingSphere> spheres = new ArrayList<>(objects.stream().map(BoundingSphere::of).toList());
+        List<BoundingSphere> spheres = new ArrayList<>(spheres(objects));
         for (int i = 0; i < MOMENTS; i++) {
-            for (SceneObject object : objects) {
-                if (object.isAnimated()) {
-                    MeshMotion motion = object.motion();
+            for (PlacedObject object : objects) {
+                if (object.object().isAnimated()) {
+                    MeshMotion motion = object.object().motion();
                     double duration = motion.rig().clips().get(motion.clip()).duration();
                     spheres.add(of(object.shownAt(duration * i / MOMENTS)));
                 }
@@ -43,9 +42,18 @@ public record BoundingSphere(Vector3f center, float radius) {
         return enclosing(spheres);
     }
 
-    /** A sphere around all objects. {@code objects} must not be empty. */
-    public static BoundingSphere around(List<SceneObject> objects) {
-        return enclosing(objects.stream().map(BoundingSphere::of).toList());
+    /**
+     * A sphere around all objects. Empty ones only count if there is nothing else. {@code objects} must not be
+     * empty.
+     */
+    public static BoundingSphere around(List<PlacedObject> objects) {
+        return enclosing(spheres(objects));
+    }
+
+    private static List<BoundingSphere> spheres(List<PlacedObject> objects) {
+        List<PlacedObject> filled = objects.stream()
+                .filter(object -> !(object.content() instanceof ObjectContent.Empty)).toList();
+        return (filled.isEmpty() ? objects : filled).stream().map(BoundingSphere::of).toList();
     }
 
     private static BoundingSphere enclosing(List<BoundingSphere> spheres) {

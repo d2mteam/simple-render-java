@@ -5,7 +5,9 @@ import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
 import com.simplerender.scene.Light;
 import com.simplerender.scene.ObjectContent;
+import com.simplerender.scene.PlacedObject;
 import com.simplerender.scene.SceneObject;
+import com.simplerender.scene.SceneTree;
 import com.simplerender.scene.ViewMapping;
 import com.simplerender.ui.widget.Colors;
 import java.nio.FloatBuffer;
@@ -13,14 +15,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.stream.Collectors;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.paint.Color;
 
 /**
- * What is drawn over the picture: icons for lights and emitters, a box around the selected objects,
- * the axis line during a move, rotation or scaling, and the rectangle while one is dragged to select something.
+ * What is drawn over the picture: icons for lights, emitters and empty objects, a box around the selected objects
+ * with what belongs to them, the axis line during a move, rotation or scaling, and the rectangle while one is dragged to select something.
  *
  * <p>It uses the camera of the frame on screen, so everything stays glued to the picture.
  */
@@ -28,9 +31,11 @@ final class Overlay {
     private static final Color SELECTED = Color.web("#ffa21f");
     private static final Color ACTIVE = Color.web("#ffd27a");
     private static final Color EMITTER = Color.web("#ff7a59");
+    private static final Color EMPTY = Color.web("#c4c7cb");
     private static final Color SHADOW = Color.color(0, 0, 0, 0.65);
     private static final double ICON_SIZE = 7.0;
     private static final float DIRECTION_LENGTH = 1.5f;
+    private static final float CROSS_LENGTH = 0.25f;
     /** The longest part of an axis line that is worth drawing. */
     private static final float AXIS_LENGTH = 1000.0f;
 
@@ -47,25 +52,28 @@ final class Overlay {
         return canvas;
     }
 
-    void draw(ViewMapping view, List<SceneObject> objects, Set<Long> selected, long activeId,
+    /** @param objects what can be seen in the scene */
+    void draw(ViewMapping view, List<PlacedObject> objects, SceneTree tree, Set<Long> selected, long activeId,
             Transformation transformation) {
         GraphicsContext gc = canvas.getGraphicsContext2D();
         gc.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
-        for (SceneObject object : objects) {
-            if (!object.visible()) {
-                continue;
-            }
+        for (PlacedObject object : objects) {
             boolean isSelected = selected.contains(object.id());
             Color highlight = object.id() == activeId ? ACTIVE : SELECTED;
+            boolean holdsOthers = !tree.children(object.id()).isEmpty();
+            if (isSelected && (holdsOthers || object.content() instanceof ObjectContent.Mesh)) {
+                drawBox(gc, view, object, holdsOthers ? branch(objects, tree, object) : List.of(object), highlight);
+            }
             switch (object.content()) {
-                case ObjectContent.Mesh mesh -> {
-                    if (isSelected) {
-                        drawBox(gc, view, object, mesh.mesh(), highlight);
-                    }
-                }
+                case ObjectContent.Mesh mesh -> { }
                 case ObjectContent.Lamp lamp -> drawLight(gc, view, object, lamp.light(),
                         isSelected ? highlight : Colors.toUi(lamp.light().color()));
                 case ObjectContent.Emitter emitter -> drawEmitter(gc, view, object, isSelected ? highlight : EMITTER);
+                case ObjectContent.Empty empty -> {
+                    if (hasIcon(object, tree, isSelected)) {
+                        drawCross(gc, view, object, isSelected ? highlight : EMPTY);
+                    }
+                }
             }
         }
         if (transformation != null) {
@@ -75,6 +83,16 @@ final class Overlay {
                         axis.color(), 1.5);
             });
         }
+    }
+
+    /** Whether something is drawn at the place of the object. An empty one that holds others would only disturb. */
+    static boolean hasIcon(PlacedObject object, SceneTree tree, boolean selected) {
+        return switch (object.content()) {
+            case ObjectContent.Mesh mesh -> false;
+            case ObjectContent.Lamp lamp -> true;
+            case ObjectContent.Emitter emitter -> true;
+            case ObjectContent.Empty empty -> selected || tree.children(object.id()).isEmpty();
+        };
     }
 
     /** Draws a rectangle in pixels over everything else. */
@@ -88,15 +106,39 @@ final class Overlay {
                 box.getHeight());
     }
 
-    // ---- Selected meshes --------------------------------------------------------------------
+    // ---- Boxes around what is selected ------------------------------------------------------
 
-    private void drawBox(GraphicsContext gc, ViewMapping view, SceneObject object, MeshData mesh, Color color) {
-        float[] box = boxes.computeIfAbsent(mesh, Overlay::boundingBox);
-        float[] model = object.modelMatrix();
+    private static List<PlacedObject> branch(List<PlacedObject> objects, SceneTree tree, PlacedObject top) {
+        Set<Long> ids = tree.branch(top.object()).stream().map(SceneObject::id).collect(Collectors.toSet());
+        return objects.stream().filter(object -> ids.contains(object.id())).toList();
+    }
+
+    /** One box around all meshes among {@code content}, turned like {@code object}. */
+    private void drawBox(GraphicsContext gc, ViewMapping view, PlacedObject object, List<PlacedObject> content,
+            Color color) {
+        float[] toObject;
+        try {
+            toObject = Matrix4f.invert(object.modelMatrix());
+        } catch (ArithmeticException e) {
+            return; // scaled to nothing
+        }
+        float[] around = { Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE,
+            -Float.MAX_VALUE };
+        for (PlacedObject part : content) {
+            if (part.content() instanceof ObjectContent.Mesh mesh) {
+                float[] box = boxes.computeIfAbsent(mesh.mesh(), Overlay::boundingBox);
+                float[] matrix = Matrix4f.multiply(toObject, part.modelMatrix());
+                for (int i = 0; i < 8; i++) {
+                    extend(around, Matrix4f.transformPoint(matrix, corner(box, i)));
+                }
+            }
+        }
+        if (around[0] > around[3]) {
+            return; // there is no mesh
+        }
         Vector3f[] corners = new Vector3f[8];
         for (int i = 0; i < 8; i++) {
-            corners[i] = Matrix4f.transformPoint(model, new Vector3f(
-                    box[(i & 1) == 0 ? 0 : 3], box[(i & 2) == 0 ? 1 : 4], box[(i & 4) == 0 ? 2 : 5]));
+            corners[i] = Matrix4f.transformPoint(object.modelMatrix(), corner(around, i));
         }
         for (int i = 0; i < 8; i++) {
             for (int bit = 1; bit < 8; bit <<= 1) {
@@ -104,6 +146,19 @@ final class Overlay {
                     line(gc, view, corners[i], corners[i | bit], color, 1.5);
                 }
             }
+        }
+    }
+
+    private static Vector3f corner(float[] box, int number) {
+        return new Vector3f(box[(number & 1) == 0 ? 0 : 3], box[(number & 2) == 0 ? 1 : 4],
+                box[(number & 4) == 0 ? 2 : 5]);
+    }
+
+    private static void extend(float[] box, Vector3f point) {
+        float[] p = { point.x(), point.y(), point.z() };
+        for (int axis = 0; axis < 3; axis++) {
+            box[axis] = Math.min(box[axis], p[axis]);
+            box[axis + 3] = Math.max(box[axis + 3], p[axis]);
         }
     }
 
@@ -120,10 +175,18 @@ final class Overlay {
         return box;
     }
 
-    // ---- Lights and emitters ----------------------------------------------------------------
+    // ---- Icons ------------------------------------------------------------------------------
 
-    private void drawLight(GraphicsContext gc, ViewMapping view, SceneObject object, Light light, Color color) {
-        Vector3f position = object.transform().position();
+    /** Three short lines along the axes of the object. */
+    private void drawCross(GraphicsContext gc, ViewMapping view, PlacedObject object, Color color) {
+        for (Vector3f axis : new Vector3f[] { new Vector3f(1, 0, 0), new Vector3f(0, 1, 0), new Vector3f(0, 0, 1) }) {
+            Vector3f arm = direction(object, axis).scale(CROSS_LENGTH);
+            line(gc, view, object.position().subtract(arm), object.position().add(arm), color, 1.5);
+        }
+    }
+
+    private void drawLight(GraphicsContext gc, ViewMapping view, PlacedObject object, Light light, Color color) {
+        Vector3f position = object.position();
         Vector3f down = direction(object, new Vector3f(0, -1, 0));
         switch (light.type()) {
             case SUN -> {
@@ -148,7 +211,7 @@ final class Overlay {
             }
             case AREA -> {
                 view.project(position).ifPresent(p -> circle(gc, p, ICON_SIZE * 0.6, color));
-                float[] model = object.transform().matrix();
+                float[] model = object.world();
                 float w = light.width() / 2;
                 float h = light.height() / 2;
                 Vector3f[] corners = {
@@ -165,8 +228,8 @@ final class Overlay {
         }
     }
 
-    private void drawEmitter(GraphicsContext gc, ViewMapping view, SceneObject object, Color color) {
-        Vector3f position = object.transform().position();
+    private void drawEmitter(GraphicsContext gc, ViewMapping view, PlacedObject object, Color color) {
+        Vector3f position = object.position();
         view.project(position).ifPresent(p -> {
             circle(gc, p, ICON_SIZE * 0.45, color);
             for (int dot = 0; dot < 3; dot++) {
@@ -182,8 +245,7 @@ final class Overlay {
     /** Four edges and a ring that show how wide the beam of a spot light is. */
     private void drawCone(GraphicsContext gc, ViewMapping view, Vector3f apex, Vector3f axis, float outerDegrees,
             Color color) {
-        Vector3f sideways = Math.abs(axis.y()) > 0.9f ? new Vector3f(1, 0, 0) : new Vector3f(0, 1, 0);
-        Vector3f u = axis.cross(sideways).normalize();
+        Vector3f u = axis.anyPerpendicular();
         Vector3f v = axis.cross(u);
         float radius = (float) Math.tan(Math.toRadians(Math.min(outerDegrees, 80.0f))) * DIRECTION_LENGTH;
         Vector3f center = apex.add(axis.scale(DIRECTION_LENGTH));
@@ -205,8 +267,8 @@ final class Overlay {
     }
 
     /** The direction of a local axis of the object in the world. */
-    private static Vector3f direction(SceneObject object, Vector3f local) {
-        return Matrix4f.transformDirection(object.transform().matrix(), local).normalize();
+    private static Vector3f direction(PlacedObject object, Vector3f local) {
+        return Matrix4f.transformDirection(object.world(), local).normalize();
     }
 
     // ---- Drawing ----------------------------------------------------------------------------

@@ -1,8 +1,6 @@
 package com.simplerender.importer;
 
-import com.simplerender.animation.MeshMotion;
-import com.simplerender.asset.MaterialData;
-import com.simplerender.asset.MeshData;
+import com.simplerender.scene.ObjectContent;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -16,27 +14,25 @@ public interface ModelImporter {
     ImportedModel importModel(Path path);
 
     /**
-     * Bundle of imported primitives that make up a model file.
+     * What a model file holds.
      *
+     * @param nodes  each comes after the one it belongs to
      * @param placed whether they were put in their places in this editor, and must not be moved
      */
-    record ImportedModel(List<ImportedPrimitive> primitives, boolean placed) {
-        public ImportedModel(List<ImportedPrimitive> primitives) {
-            this(primitives, false);
+    record ImportedModel(List<ImportedNode> nodes, boolean placed) {
+        public ImportedModel(List<ImportedNode> nodes) {
+            this(nodes, false);
         }
     }
 
     /**
-     * Single renderable primitive with mesh, material, and local transform.
+     * One object of a model file.
      *
-     * @param name      the name in the file, or {@code null} if it has none
-     * @param transform column-major matrix that places the mesh in the scene
-     * @param motion    how the mesh moves, or {@code null} if it does not
+     * @param name    the name in the file, or {@code null} if it has none
+     * @param parent  index of the node that this one belongs to, or -1
+     * @param matrix  column-major matrix that places it there; a mesh that moves, in its rest pose
+     * @param content a mesh, or {@link ObjectContent.Empty} if it only holds others together
      */
-    record ImportedPrimitive(String name, MeshData meshData, MaterialData materialData, float[] transform,
-            MeshMotion motion) {
-        public ImportedPrimitive(String name, MeshData meshData, MaterialData materialData, float[] transform) {
-            this(name, meshData, materialData, transform, null);
-        }
+    record ImportedNode(String name, int parent, float[] matrix, ObjectContent content) {
     }
 }

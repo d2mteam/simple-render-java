@@ -1,12 +1,15 @@
 package com.simplerender.ui.edit;
 
 import com.simplerender.animation.MeshMotion;
+import com.simplerender.math.Vector3f;
 import com.simplerender.scene.Environment;
 import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.Project;
 import com.simplerender.scene.Scene;
 import com.simplerender.scene.SceneObject;
+import com.simplerender.scene.SceneTree;
+import com.simplerender.scene.Transform;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -73,6 +76,11 @@ public final class Document {
 
     public Optional<SceneObject> find(long id) {
         return scene.find(id);
+    }
+
+    /** Which object belongs to which, and where that puts them. */
+    public SceneTree tree() {
+        return scene.tree();
     }
 
     // ---- Saving and opening -----------------------------------------------------------------
@@ -152,40 +160,82 @@ public final class Document {
 
     // ---- Changes ----------------------------------------------------------------------------
 
-    /** Puts objects at the end of the list and selects them. */
+    /** Puts objects at the end of the list, and selects those that belong to none of the others. */
     public void add(List<SceneObject> objects) {
         for (SceneObject object : objects) {
             record(new Edit.Change(scene.objects().size(), null, object));
             scene.add(object);
         }
-        select(objects.stream().map(SceneObject::id).toList());
+        select(tree().topmost(objects).stream().map(SceneObject::id).toList());
         notifyListeners();
     }
 
-    /** Copies of the selected objects, added and selected. */
-    public List<SceneObject> duplicateSelection() {
+    /** Copies the selected objects with all that belongs to them, and selects the copies. */
+    public void duplicateSelection() {
+        SceneTree tree = tree();
         List<SceneObject> copies = new ArrayList<>();
+        Map<Long, Long> ids = new HashMap<>(); // from an original to its copy
         Map<Long, Long> models = new HashMap<>(); // parts of one animated model stay together
-        for (SceneObject original : selection()) {
-            SceneObject copy = original.duplicate(uniqueName(original.name(), copies));
-            if (copy.content() instanceof ObjectContent.Mesh mesh && mesh.motion() != null) {
-                long number = models.computeIfAbsent(mesh.motion().copy(), old -> MeshMotion.newCopy());
-                copy = copy.withContent(new ObjectContent.Mesh(mesh.mesh(), mesh.material(), mesh.localMatrix(),
-                        mesh.motion().withCopy(number)));
+        for (SceneObject top : tree.topmost(selection())) {
+            for (SceneObject original : tree.branch(top)) {
+                SceneObject copy = original.duplicate(uniqueName(original.name(), copies));
+                copy = copy.withParent(ids.getOrDefault(original.parent(), original.parent()));
+                if (copy.content() instanceof ObjectContent.Mesh mesh && mesh.motion() != null) {
+                    long number = models.computeIfAbsent(mesh.motion().copy(), old -> MeshMotion.newCopy());
+                    copy = copy.withContent(new ObjectContent.Mesh(mesh.mesh(), mesh.material(), mesh.localMatrix(),
+                            mesh.motion().withCopy(number)));
+                }
+                ids.put(original.id(), copy.id());
+                copies.add(copy);
             }
-            copies.add(copy);
         }
         add(copies);
-        return copies;
     }
 
-    public void deleteSelection() {
-        for (SceneObject object : selection()) {
+    /** Deletes the selected objects with all that belongs to them. Returns how many that were. */
+    public int deleteSelection() {
+        SceneTree tree = tree();
+        List<SceneObject> deleted = tree.topmost(selection()).stream()
+                .flatMap(top -> tree.branch(top).stream()).toList();
+        for (SceneObject object : deleted) {
             record(new Edit.Change(scene.indexOf(object.id()), object, null));
             scene.remove(object.id());
         }
         select(List.of());
         notifyListeners();
+        return deleted.size();
+    }
+
+    /**
+     * Makes objects belong to another one from now on, or to none ({@link SceneObject#NO_PARENT}). They stay where
+     * they are in the world. Nothing happens to those that the new parent belongs to itself.
+     */
+    public void setParent(List<SceneObject> objects, long parent) {
+        SceneTree tree = tree();
+        change(tree.topmost(objects).stream()
+                .filter(object -> object.parent() != parent && !tree.isInBranch(parent, object))
+                .map(object -> tree.moveTo(object, parent)).toList());
+    }
+
+    /**
+     * Puts the selected objects into a new, empty one in the middle of them, and selects it. If they all belong to
+     * the same object, the new one does too.
+     */
+    public void groupSelection() {
+        List<SceneObject> tops = tree().topmost(selection());
+        if (tops.isEmpty()) {
+            return;
+        }
+        long parent = tops.getFirst().parent();
+        boolean together = tops.stream().allMatch(object -> object.parent() == parent);
+        Vector3f sum = Vector3f.ZERO;
+        for (SceneObject object : tops) {
+            sum = sum.add(together ? object.transform().position() : tree().place(object).position());
+        }
+        SceneObject group = SceneObject.empty(uniqueName("Group", List.of()),
+                Transform.IDENTITY.withPosition(sum.scale(1.0f / tops.size())));
+        add(List.of(together ? group.withParent(parent) : group));
+        setParent(tops, group.id());
     }
 
     /** Swaps in a new version of an object. Does nothing if the object has been deleted in the meantime. */

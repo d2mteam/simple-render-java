@@ -10,7 +10,7 @@ import com.simplerender.asset.MeshData;
 import com.simplerender.asset.TextureMap;
 import com.simplerender.asset.TextureSlot;
 import com.simplerender.importer.ModelImporter.ImportedModel;
-import com.simplerender.importer.ModelImporter.ImportedPrimitive;
+import com.simplerender.scene.ObjectContent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -56,13 +56,13 @@ class ObjModelImporterTest {
                 """);
         ImportedModel model = new ObjModelImporter().importModel(dir.resolve("model.obj"));
 
-        assertEquals(2, model.primitives().size());
-        ImportedPrimitive pentagon = model.primitives().get(0);
-        assertEquals("pentagon", pentagon.name());
-        assertEquals(9, pentagon.meshData().indices().length); // five corners make three triangles
-        assertArrayEquals(new float[] { 0, 0, 1 }, Arrays.copyOf(pentagon.meshData().normals(), 3), 1e-6f);
+        assertEquals(2, model.nodes().size());
+        assertEquals("pentagon", model.nodes().get(0).name());
+        ObjectContent.Mesh pentagon = (ObjectContent.Mesh) model.nodes().get(0).content();
+        assertEquals(9, pentagon.mesh().indices().length); // five corners make three triangles
+        assertArrayEquals(new float[] { 0, 0, 1 }, Arrays.copyOf(pentagon.mesh().normals(), 3), 1e-6f);
 
-        MaterialData wall = pentagon.materialData();
+        MaterialData wall = pentagon.material();
         assertEquals(1.0f, wall.baseColor().x());
         assertEquals(0.5f, wall.roughness(), 0.01f); // Ns 250
         assertEquals(AlphaMode.BLEND, wall.alphaMode());
@@ -70,7 +70,7 @@ class ObjModelImporterTest {
         TextureSlot color = wall.texture(TextureMap.BASE_COLOR).orElseThrow();
         assertEquals(3.0f, color.uvTransform().tilingV());
         assertTrue(wall.texture(TextureMap.NORMAL).isEmpty(), "a missing image is only a warning");
-        MaterialData plain = model.primitives().get(1).materialData();
+        MaterialData plain = ((ObjectContent.Mesh) model.nodes().get(1).content()).material();
         assertEquals(1.0f, plain.roughness());
         assertEquals(0.5f, plain.clearcoat());
         assertEquals(90.0f, plain.anisotropicRotation());
@@ -88,7 +88,8 @@ class ObjModelImporterTest {
                 v 0 2 0
                 f 3 4 5 6 1 2
                 """);
-        MeshData mesh = new ObjModelImporter().importModel(dir.resolve("l.obj")).primitives().get(0).meshData();
+        ImportedModel model = new ObjModelImporter().importModel(dir.resolve("l.obj"));
+        MeshData mesh = ((ObjectContent.Mesh) model.nodes().get(0).content()).mesh();
 
         float[] p = mesh.positions();
         int[] indices = mesh.indices();

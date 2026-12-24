@@ -2,6 +2,7 @@ package com.simplerender.ui;
 
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.nodes.NodeEditor;
+import com.simplerender.ui.panel.ObjectActions;
 import com.simplerender.ui.viewport.Viewport;
 import com.simplerender.ui.widget.StatusBar;
 import java.util.Set;
@@ -26,18 +27,19 @@ final class Shortcuts {
     private final Viewport viewport;
     private final StatusBar status;
     private final NodeEditor nodeEditor;
-
     private final ProjectFiles projects;
     private final Timeline timeline;
+    private final ObjectActions objects;
 
     Shortcuts(Document document, Viewport viewport, StatusBar status, NodeEditor nodeEditor, ProjectFiles projects,
-            Timeline timeline) {
-        this.timeline = timeline;
-        this.projects = projects;
+            Timeline timeline, ObjectActions objects) {
         this.document = document;
         this.viewport = viewport;
         this.status = status;
         this.nodeEditor = nodeEditor;
+        this.projects = projects;
+        this.timeline = timeline;
+        this.objects = objects;
     }
 
     void install(Scene scene) {
@@ -97,7 +99,8 @@ final class Shortcuts {
             }
             return;
         }
-        if (handleHistory(event) || handleDelete(event) || (viewport.isHovered() && handleViewKey(event))) {
+        if (handleHistory(event) || handleDelete(event) || objects.key(event)
+                || (viewport.isHovered() && handleViewKey(event))) {
             event.consume();
         }
     }
@@ -125,7 +128,7 @@ final class Shortcuts {
 
     private boolean handleDelete(KeyEvent event) {
         if (isDelete(event)) {
-            deleteSelection();
+            objects.delete();
         }
         return isDelete(event);
     }
@@ -151,14 +154,5 @@ final class Shortcuts {
             }
         }
         return true;
-    }
-
-    private void deleteSelection() {
-        int count = document.selection().size();
-        if (count > 0) {
-            document.deleteSelection();
-            document.commit("Delete");
-            status.show("Deleted " + count + " object(s)");
-        }
     }
 }

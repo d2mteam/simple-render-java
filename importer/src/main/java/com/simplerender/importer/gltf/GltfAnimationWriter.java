@@ -20,25 +20,29 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 /**
  * Writes animated objects the way glTF has them: nodes, skins, morph targets and one animation for each clip.
  *
  * <p>Each rig is written below a node that places it as its objects are placed; parts that were moved away from the
- * others get a copy of the nodes with their own placement. {@link #finish} must be called after the last object.
+ * others, or belong to another object, get a copy of the nodes with their own placement. {@link #finish} must be
+ * called after the last object.
  */
 final class GltfAnimationWriter {
     /** A copy of the nodes of a rig, at one placement. */
     private static final class Nodes {
         final Rig rig;
+        final long parent; // the object that they are in, or SceneObject.NO_PARENT
         final float[] placement;
         int root;
         int[] numbers; // of each node of the rig
         final List<int[]> morphed = new ArrayList<>(); // mesh nodes with morph targets: {number, rig node}
         boolean shown;
 
-        Nodes(Rig rig, float[] placement) {
+        Nodes(Rig rig, long parent, float[] placement) {
             this.rig = rig;
+            this.parent = parent;
             this.placement = placement;
         }
     }
@@ -56,7 +60,7 @@ final class GltfAnimationWriter {
     private final Map<float[], Integer> accessors = new IdentityHashMap<>();
     private final Map<Rig, int[]> animations = new LinkedHashMap<>();
     private final List<Part> parts = new ArrayList<>();
-    private final List<Integer> sceneNodes = new ArrayList<>();
+    private final List<Integer> skinnedNodes = new ArrayList<>();
 
     GltfAnimationWriter(GltfModelExporter exporter) {
         this.exporter = exporter;
@@ -96,9 +100,9 @@ final class GltfAnimationWriter {
         if (shown) {
             nodes.shown = true;
             if (motion.skin() != null) {
-                sceneNodes.add(node); // glTF places a skinned mesh by its joints alone
+                skinnedNodes.add(node);
             } else {
-                addChild(nodes.numbers[motion.node()], node);
+                file.addChild(nodes.numbers[motion.node()], node);
             }
         }
         int skin = forFirst && motion.skin() != null ? skin(rigs.get(motion.rig()).getFirst(), motion.skin()) : -1;
@@ -106,17 +110,22 @@ final class GltfAnimationWriter {
         return new int[] { parts.size() - 1, mesh };
     }
 
-    /** Writes the animations. Returns the nodes that belong into the scene. */
-    List<Integer> finish() {
+    /**
+     * Writes the animations.
+     *
+     * @param place gets the id of an object, or {@link SceneObject#NO_PARENT}, and a node that belongs in it
+     */
+    void finish(BiConsumer<Long, Integer> place) {
+        // glTF places a skinned mesh by its joints alone.
+        skinnedNodes.forEach(node -> place.accept(SceneObject.NO_PARENT, node));
         rigs.forEach((rig, copies) -> {
             int[] written = new int[rig.clips().size()];
             for (int i = 0; i < written.length; i++) {
                 written[i] = animation(rig.clips().get(i), copies);
             }
             animations.put(rig, written);
-            copies.stream().filter(nodes -> nodes.shown).forEach(nodes -> sceneNodes.add(nodes.root));
+            copies.stream().filter(nodes -> nodes.shown).forEach(nodes -> place.accept(nodes.parent, nodes.root));
         });
-        return sceneNodes;
     }
 
     // ---- What the extras need ---------------------------------------------------------------
@@ -185,11 +194,11 @@ final class GltfAnimationWriter {
         float[] placement = Matrix4f.multiply(object.transform().matrix(), back);
         List<Nodes> copies = rigs.computeIfAbsent(rig, r -> new ArrayList<>());
         for (Nodes nodes : copies) {
-            if (same(nodes.placement, placement)) {
+            if (nodes.parent == object.parent() && same(nodes.placement, placement)) {
                 return nodes;
             }
         }
-        Nodes nodes = new Nodes(rig, placement);
+        Nodes nodes = new Nodes(rig, object.parent(), placement);
         write(nodes);
         copies.add(nodes);
         return nodes;
@@ -225,16 +234,8 @@ final class GltfAnimationWriter {
                 json.add("scale", numbers(node.scale()));
             }
             nodes.numbers[i] = file.add("nodes", json);
-            addChild(node.parent() < 0 ? nodes.root : nodes.numbers[node.parent()], nodes.numbers[i]);
+            file.addChild(node.parent() < 0 ? nodes.root : nodes.numbers[node.parent()], nodes.numbers[i]);
         }
-    }
-
-    private void addChild(int parent, int child) {
-        JsonObject node = file.root().getAsJsonArray("nodes").get(parent).getAsJsonObject();
-        if (!node.has("children")) {
-            node.add("children", new JsonArray());
-        }
-        node.getAsJsonArray("children").add(child);
     }
 
     private static JsonArray numbers(float[] values) {

@@ -51,20 +51,20 @@ public final class ElementPicker {
     }
 
     private final ViewMapping view;
-    private final List<SceneObject> objects;
-    private final SceneObject edited;
+    private final List<PlacedObject> objects;
+    private final PlacedObject edited;
     private final PolygonMesh mesh;
     private final boolean seeThrough;
     private final List<float[]> copies;
     private final float[] places; // x, y, w of every vertex, see ViewMapping.matrix()
 
     /**
-     * @param objects    everything in the scene
+     * @param objects    everything that can be seen in the scene
      * @param edited     the object the mesh belongs to
      * @param mesh       its shape
      * @param seeThrough whether nothing hides vertices and edges; faces cannot be found then
      */
-    public ElementPicker(ViewMapping view, List<SceneObject> objects, SceneObject edited, PolygonMesh mesh,
+    public ElementPicker(ViewMapping view, List<PlacedObject> objects, PlacedObject edited, PolygonMesh mesh,
             boolean seeThrough) {
         this(view, objects, edited, mesh, seeThrough, List.of());
     }
@@ -73,7 +73,7 @@ public final class ElementPicker {
      * @param copies matrices from the mesh to places where it is shown again, as by a mirror: they hide what is behind
      *               them, but cannot be selected there
      */
-    public ElementPicker(ViewMapping view, List<SceneObject> objects, SceneObject edited, PolygonMesh mesh,
+    public ElementPicker(ViewMapping view, List<PlacedObject> objects, PlacedObject edited, PolygonMesh mesh,
             boolean seeThrough, List<float[]> copies) {
         this.copies = copies;
         this.view = view;
@@ -191,8 +191,8 @@ public final class ElementPicker {
         if (seeThrough) {
             return image; // empty: nothing is in front of anything
         }
-        for (SceneObject object : objects) {
-            if (object.id() != edited.id() && object.visible() && object.content() instanceof ObjectContent.Mesh other
+        for (PlacedObject object : objects) {
+            if (object.id() != edited.id() && object.content() instanceof ObjectContent.Mesh other
                     && !isTransparent(other)) {
                 drawOther(image, object, other);
             }
@@ -234,7 +234,7 @@ public final class ElementPicker {
         }
     }
 
-    private void drawOther(DepthImage image, SceneObject object, ObjectContent.Mesh content) {
+    private void drawOther(DepthImage image, PlacedObject object, ObjectContent.Mesh content) {
         MeshData data = content.mesh();
         FloatBuffer positions = data.positionBuffer();
         float[] matrix = Matrix4f.multiply(view.matrix(), object.modelMatrix());
@@ -254,7 +254,7 @@ public final class ElementPicker {
     }
 
     /** The renderer leaves out the back of triangles, unless the material shows both sides. */
-    private static DepthImage.Sides sides(SceneObject object, ObjectContent.Mesh content) {
+    private static DepthImage.Sides sides(PlacedObject object, ObjectContent.Mesh content) {
         return new DepthImage.Sides(Matrix4f.isMirroring(object.modelMatrix()), content.material().doubleSided());
     }
 

@@ -14,10 +14,12 @@ class PickerTest {
 
     @Test
     void distancesAreInWorldUnitsForScaledAndRotatedObjects() {
-        // 45° around Y turns an edge of the cube towards the camera; the import matrix doubles its size.
-        float[] twice = { 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1 };
-        SceneObject cube = SceneObject.mesh("cube", PrimitiveMeshes.cube(1), MaterialData.DEFAULT, twice)
-                .withTransform(new Transform(Vector3f.ZERO, new Vector3f(0, 45, 0), new Vector3f(3, 3, 3)));
-        assertEquals(10 - 3 * Math.sqrt(2), Picker.pick(DOWN_MINUS_Z, List.of(cube)).orElseThrow().distance(), 1e-3);
+        // 45° around Y turns an edge of the cube towards the camera; the parent doubles its size.
+        SceneObject parent = SceneObject.empty("twice", Transform.IDENTITY.withScale(new Vector3f(2, 2, 2)));
+        SceneObject cube = SceneObject.mesh("cube", PrimitiveMeshes.cube(1), MaterialData.DEFAULT, null)
+                .withTransform(new Transform(Vector3f.ZERO, new Vector3f(0, 45, 0), new Vector3f(3, 3, 3)))
+                .withParent(parent.id());
+        List<PlacedObject> placed = new SceneTree(List.of(cube, parent)).placed();
+        assertEquals(10 - 3 * Math.sqrt(2), Picker.pick(DOWN_MINUS_Z, placed).orElseThrow().distance(), 1e-3);
     }
 }

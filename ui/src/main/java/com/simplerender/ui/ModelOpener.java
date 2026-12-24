@@ -2,7 +2,9 @@ package com.simplerender.ui;
 
 import com.simplerender.importer.ModelImporters;
 import com.simplerender.scene.BoundingSphere;
+import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
+import com.simplerender.scene.SceneTree;
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.viewport.Viewport;
 import com.simplerender.ui.widget.StatusBar;
@@ -87,7 +89,7 @@ final class ModelOpener {
 
     private Model load(Path path, String clip) {
         List<SceneObject> objects = importers.load(path, clip);
-        return new Model(objects, objects.isEmpty() ? null : BoundingSphere.ofMovement(objects));
+        return new Model(objects, objects.isEmpty() ? null : BoundingSphere.ofMovement(new SceneTree(objects).placed()));
     }
 
     private void add(Model model, String name, boolean play, boolean atStart) {
@@ -108,6 +110,7 @@ final class ModelOpener {
                 document.scene().setPlaying(true);
             }
         }
-        status.show("Opened " + name + " (" + objects.size() + " object(s))");
+        long meshes = objects.stream().filter(object -> object.content() instanceof ObjectContent.Mesh).count();
+        status.show("Opened " + name + " (" + meshes + " mesh(es))");
     }
 }

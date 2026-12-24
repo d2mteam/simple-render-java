@@ -15,13 +15,16 @@ import com.simplerender.asset.polygon.ModifiedMesh;
 import com.simplerender.asset.polygon.PolygonMesh;
 import com.simplerender.asset.spline.PrimitiveSplines;
 import com.simplerender.importer.ModelImporters;
+import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
 import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
+import com.simplerender.scene.SceneTree;
 import com.simplerender.scene.Transform;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,24 +42,29 @@ class GltfModelExporterTest {
         MaterialData denim = MaterialPreset.DENIM.material();
         MaterialData withNodes = denim.with(m -> m.nodes = MaterialNodes.fromMaterial(denim));
         float[] slanted = Transform.IDENTITY.withRotation(new Vector3f(0, 0, 45)).matrix();
+        slanted = Matrix4f.multiply(PLACE.matrix(), slanted); // turned before it is stretched
         ModifiedMesh smooth = ModifiedMesh.of(PolygonMesh.of(PrimitiveMeshes.cube(1))).withMirror(1, true)
                 .withSubdivision(2);
-        List<SceneObject> saved = List.of(
-                SceneObject.mesh("Bình", PrimitiveSplines.vase().toMeshData(), denim, null).withTransform(PLACE),
-                SceneObject.mesh("Cube", PrimitiveMeshes.cube(1), withNodes, slanted).withTransform(PLACE),
-                SceneObject.mesh("Smooth", smooth.toMeshData(), MaterialData.DEFAULT, null));
+        SceneObject vase = SceneObject.mesh("Bình", PrimitiveSplines.vase().toMeshData(), denim, null)
+                .withTransform(PLACE);
+        List<SceneObject> saved = List.of(vase,
+                SceneObject.mesh("Cube", PrimitiveMeshes.cube(1), withNodes, slanted),
+                SceneObject.mesh("Smooth", smooth.toMeshData(), MaterialData.DEFAULT, null).withParent(vase.id()));
         Path file = dir.resolve("saved.glb");
         GltfModelExporter.export(saved, file);
-        List<SceneObject> opened = new ModelImporters().load(file);
+        List<SceneObject> opened = new ArrayList<>(new ModelImporters().load(file));
 
         assertEquals(3, opened.size());
+        opened.add(opened.remove(1)); // what belongs to the vase comes right after it
+        assertEquals(opened.get(0).id(), opened.get(2).parent());
         ModifiedMesh again = (ModifiedMesh) mesh(opened.get(2)).shape();
         assertEquals(List.of(false, true, false, 2),
                 List.of(again.mirrorX(), again.mirrorY(), again.mirrorZ(), again.subdivision()));
         assertEquals(smooth.base().vertices(), again.base().vertices());
         for (int i = 0; i < 3; i++) {
             assertEquals(saved.get(i).name(), opened.get(i).name());
-            assertArrayEquals(saved.get(i).modelMatrix(), opened.get(i).modelMatrix(), 1e-5f);
+            assertArrayEquals(new SceneTree(saved).place(saved.get(i)).modelMatrix(),
+                    new SceneTree(opened).place(opened.get(i)).modelMatrix(), 1e-5f);
             assertArrayEquals(mesh(saved.get(i)).positions(), mesh(opened.get(i)).positions());
             assertArrayEquals(mesh(saved.get(i)).bitangents(), mesh(opened.get(i)).bitangents(), 1e-4f);
         }

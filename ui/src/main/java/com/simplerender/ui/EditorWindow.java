@@ -7,7 +7,8 @@ import com.simplerender.scene.InputState;
 import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.nodes.NodeEditor;
-import com.simplerender.ui.panel.ObjectList;
+import com.simplerender.ui.panel.ObjectActions;
+import com.simplerender.ui.panel.ObjectTree;
 import com.simplerender.ui.panel.PropertiesPanel;
 import com.simplerender.ui.viewport.Viewport;
 import com.simplerender.ui.widget.StatusBar;
@@ -29,7 +30,7 @@ import javafx.stage.Stage;
 
 /**
  * The editor window: toolbar on top, the viewport in the middle (with the node editor below it when "Nodes"
- * is on), the object list and the properties on the right, the status line at the bottom.
+ * is on), the object tree and the properties on the right, the status line at the bottom.
  *
  * <p>The window and the {@link Engine} only meet through {@link EngineHost} (engine to UI)
  * and the engine's request methods (UI to engine).
@@ -50,7 +51,7 @@ public final class EditorWindow {
     private final AddMenu addMenu;
     private final ExportModel exportModel;
     private final ExportPng exportPng;
-    private final ObjectList objectList;
+    private final ObjectTree objectTree;
     private final PropertiesPanel properties;
     private final NodeEditor nodeEditor;
     private final BooleanProperty showNodes = new SimpleBooleanProperty(false);
@@ -70,11 +71,12 @@ public final class EditorWindow {
         nodeEditor = new NodeEditor(document, background, status);
         projects = new ProjectFiles(document, viewport, status, background);
         timeline = new Timeline(document);
-        shortcuts = new Shortcuts(document, viewport, status, nodeEditor, projects, timeline);
+        ObjectActions objectActions = new ObjectActions(document, status);
+        shortcuts = new Shortcuts(document, viewport, status, nodeEditor, projects, timeline, objectActions);
         addMenu = new AddMenu(document);
         exportModel = new ExportModel(document, status, background);
         exportPng = new ExportPng(engine, status, background);
-        objectList = new ObjectList(document);
+        objectTree = new ObjectTree(document, objectActions);
         properties = new PropertiesPanel(document, background, status, () -> showNodes.set(true));
         resizeEngineWith(viewport.node());
     }
@@ -100,7 +102,7 @@ public final class EditorWindow {
                 () -> exportModel.run(stage),
                 () -> exportPng.run(stage, (int) viewport.node().getWidth(), (int) viewport.node().getHeight()));
 
-        SplitPane side = new SplitPane(objectList.node(), properties.node());
+        SplitPane side = new SplitPane(objectTree.node(), properties.node());
         side.setOrientation(javafx.geometry.Orientation.VERTICAL);
         side.setDividerPositions(0.25);
         side.setPrefWidth(360);

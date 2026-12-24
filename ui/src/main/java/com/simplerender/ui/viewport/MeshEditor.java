@@ -19,11 +19,14 @@ import com.simplerender.math.Vector3f;
 import com.simplerender.scene.EditOverlay;
 import com.simplerender.scene.ElementPicker;
 import com.simplerender.scene.ObjectContent;
+import com.simplerender.scene.PlacedObject;
 import com.simplerender.scene.SceneObject;
+import com.simplerender.scene.SceneTree;
 import com.simplerender.scene.ViewMapping;
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.widget.StatusBar;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +53,7 @@ final class MeshEditor {
     private final Map<MeshData, Edited<?>> versions = new WeakHashMap<>();
     private final List<Runnable> listeners = new ArrayList<>();
     private SceneObject object; // as it is now; null outside of Edit Mode
+    private PlacedObject placed; // the same with its place in the world
     private Shape shape;
     private PolygonMesh mesh; // the parts of the shape that can be selected, see Shape.cage
     private MeshSelection selection = MeshSelection.none(Kind.VERTEX);
@@ -119,6 +123,7 @@ final class MeshEditor {
 
     private void leave() {
         object = null;
+        placed = null;
         shape = null;
         mesh = null;
         document.scene().setEditOverlay(null);
@@ -126,13 +131,14 @@ final class MeshEditor {
         listeners.forEach(Runnable::run);
     }
 
-    private static boolean canEdit(SceneObject object) {
+    private boolean canEdit(SceneObject object) {
+        SceneTree tree = document.tree();
         try {
-            Matrix4f.invert(object.modelMatrix());
+            Matrix4f.invert(tree.place(object).modelMatrix());
         } catch (ArithmeticException e) {
             return false; // scaled to nothing
         }
-        return object.visible() && object.content() instanceof ObjectContent.Mesh && object.motion() == null;
+        return tree.isShown(object) && object.content() instanceof ObjectContent.Mesh && object.motion() == null;
     }
 
     private void documentChanged() {
@@ -142,7 +148,7 @@ final class MeshEditor {
         SceneObject now = document.active().orElse(null);
         if (now == null || now.id() != object.id() || !canEdit(now)) {
             leave();
-        } else if (now != object) {
+        } else if (now != object || !Arrays.equals(document.tree().place(now).modelMatrix(), placed.modelMatrix())) {
             show(now);
         }
     }
@@ -157,6 +163,7 @@ final class MeshEditor {
             selection = version.selection();
         }
         object = now;
+        placed = document.tree().place(now);
         refresh();
     }
 
@@ -176,7 +183,7 @@ final class MeshEditor {
     }
 
     private void refresh() {
-        document.scene().setEditOverlay(new EditOverlay(mesh, selection, isSpline(), object.modelMatrix()));
+        document.scene().setEditOverlay(new EditOverlay(mesh, selection, isSpline(), placed.modelMatrix()));
         listeners.forEach(Runnable::run);
     }
 
@@ -258,7 +265,7 @@ final class MeshEditor {
     }
 
     private ElementPicker picker(ViewMapping view) {
-        return new ElementPicker(view, document.scene().shownObjects(), object, mesh, isSpline(),
+        return new ElementPicker(view, document.scene().shownObjects(), placed, mesh, isSpline(),
                 shape instanceof ModifiedMesh modified ? modified.reflections() : List.of());
     }
 
@@ -271,7 +278,7 @@ final class MeshEditor {
     /** The middle of what is selected, in the world, or of the whole mesh. */
     Vector3f center() {
         Set<Integer> vertices = selection.vertices(mesh);
-        return Matrix4f.transformPoint(object.modelMatrix(), MeshOperations.average(vertices.isEmpty()
+        return Matrix4f.transformPoint(placed.modelMatrix(), MeshOperations.average(vertices.isEmpty()
                 ? mesh.vertices() : vertices.stream().map(mesh.vertices()::get).toList()));
     }
 
@@ -450,7 +457,7 @@ final class MeshEditor {
         }
         SceneObject original = object;
         Kind kind = selection.kind();
-        return Optional.of(new MeshTarget(original, shape, new MeshSelection(Kind.EDGE, Set.of(edge.getAsInt())),
+        return Optional.of(new MeshTarget(original, placed.modelMatrix(), shape, new MeshSelection(Kind.EDGE, Set.of(edge.getAsInt())),
                 cut -> withShape(original, kind != Kind.VERTEX ? cut
                         : new Edited<>(cut.shape(), cut.selection().to(kind, (PolygonMesh) cut.shape())))));
     }
@@ -462,7 +469,8 @@ final class MeshEditor {
      * @param original what to go back to if the change is cancelled
      */
     private MeshTarget target(SceneObject original) {
-        return new MeshTarget(original, shape, selection, edited -> withShape(original, edited));
+        return new MeshTarget(original, placed.modelMatrix(), shape, selection,
+                edited -> withShape(original, edited));
     }
 
     // ---- Texts ------------------------------------------------------------------------------

@@ -15,7 +15,7 @@ import javafx.scene.control.Menu;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 
-/** The "Add" menu: meshes, lights and particle emitters. New objects appear near the middle of the scene. */
+/** The "Add" menu: meshes, lights, particle emitters and more. New objects appear near the middle of the scene. */
 final class AddMenu {
     private final Document document;
     private final MenuButton button = new MenuButton("Add");
@@ -49,7 +49,8 @@ final class AddMenu {
             item(particles, name, () -> SceneObject.emitter(document.uniqueName(name, List.of()),
                     Transform.at(0.0f, 0.05f, 0.0f), preset.settings()));
         }
-        button.getItems().addAll(meshes, curves, patches, lights, particles);
+        button.getItems().addAll(meshes, curves, patches, lights, particles, item("Empty",
+                () -> SceneObject.empty(document.uniqueName("Empty", List.of()), Transform.IDENTITY)));
     }
 
     MenuButton node() {
@@ -68,12 +69,16 @@ final class AddMenu {
     }
 
     private void item(Menu menu, String name, Supplier<SceneObject> create) {
+        menu.getItems().add(item(name, create));
+    }
+
+    private MenuItem item(String name, Supplier<SceneObject> create) {
         MenuItem item = new MenuItem(name);
         item.setOnAction(event -> {
             SceneObject object = create.get();
             document.add(List.of(object));
             document.commit("Add " + object.name());
         });
-        menu.getItems().add(item);
+        return item;
     }
 }

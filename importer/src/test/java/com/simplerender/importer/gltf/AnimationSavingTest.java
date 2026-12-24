@@ -20,9 +20,12 @@ import com.simplerender.math.Vector3f;
 import com.simplerender.scene.Camera;
 import com.simplerender.scene.Environment;
 import com.simplerender.scene.ObjectContent;
+import com.simplerender.scene.PlacedObject;
 import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.Project;
 import com.simplerender.scene.SceneObject;
+import com.simplerender.scene.SceneTree;
+import com.simplerender.scene.Transform;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -70,20 +73,25 @@ class AnimationSavingTest {
 
     @Test
     void anExportedModelMovesAsBefore() throws Exception {
+        SceneObject holder = SceneObject.empty("holder", new Transform(new Vector3f(1, 2, 3), new Vector3f(0, 40, 0),
+                new Vector3f(2, 2, 2)));
         List<SceneObject> objects = new ArrayList<>(skinnedModel());
+        objects.replaceAll(object -> object.withParent(holder.id()));
         objects.add(morphingModel());
+        objects.add(holder);
         Path file = dir.resolve("animated.glb");
         GltfModelExporter.export(objects, file);
         List<SceneObject> opened = new ModelImporters().load(file);
 
         assertEquals(objects.size(), opened.size());
-        for (SceneObject before : objects) {
+        for (SceneObject before : objects.subList(0, 3)) {
             SceneObject after = opened.stream().filter(o -> o.name().equals(before.name())).findAny().orElseThrow();
             assertEquals(before.motion().clip(), after.motion().clip());
             assertEquals(before.motion().rig().clips().stream().map(Clip::name).toList(),
                     after.motion().rig().clips().stream().map(Clip::name).toList());
             for (double time : TIMES) {
-                assertArrayEquals(world(before, time), world(after, time), 1e-5f);
+                assertArrayEquals(world(new SceneTree(objects).place(before), time),
+                        world(new SceneTree(opened).place(after), time), 1e-5f);
             }
         }
     }
@@ -145,7 +153,7 @@ class AnimationSavingTest {
             List<MorphTarget> targets, float[] matrix, long copy) {
         MeshData rest = skin == null && targets.isEmpty() ? base
                 : Deformer.deform(base, targets, skin, rig.pose(-1, 0), node, null);
-        return SceneObject.mesh(name, rest, MaterialData.DEFAULT, matrix,
+        return SceneObject.animated(name, rest, MaterialData.DEFAULT, matrix,
                 new MeshMotion(rig, node, base, skin, targets, 0, Vector3f.ZERO, copy));
     }
 
@@ -157,7 +165,11 @@ class AnimationSavingTest {
 
     /** Where the vertices are in the world at a time. */
     private static float[] world(SceneObject object, double time) {
-        SceneObject shown = object.shownAt(time);
+        return world(new SceneTree(List.of(object)).place(object), time);
+    }
+
+    private static float[] world(PlacedObject object, double time) {
+        PlacedObject shown = object.shownAt(time);
         float[] positions = ((ObjectContent.Mesh) shown.content()).mesh().positions();
         float[] matrix = shown.modelMatrix();
         for (int i = 0; i < positions.length; i += 3) {

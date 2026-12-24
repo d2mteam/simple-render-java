@@ -10,8 +10,8 @@ import com.simplerender.asset.polygon.PolygonMesh;
 import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
 import com.simplerender.scene.EditOverlay;
+import com.simplerender.scene.PlacedObject;
 import com.simplerender.scene.Scene;
-import com.simplerender.scene.SceneObject;
 import com.simplerender.scene.SceneSnapshot;
 import com.simplerender.scene.ViewMapping;
 import java.awt.image.BufferedImage;
@@ -27,7 +27,7 @@ class EditOverlayPassTest {
     void onlyWhatCanBeSeenIsDrawn() {
         Scene scene = ParticlePassTest.floorAndCube();
         scene.lookAt(new Vector3f(1.6f, 1.9f, 4.4f), new Vector3f(0, 0.5f, 1.5f));
-        SceneObject cube = scene.objects().getLast();
+        PlacedObject cube = scene.shownObjects().getLast();
         PolygonMesh mesh = PolygonMesh.of(PrimitiveMeshes.cube(1));
         try (TestRenderer renderer = new TestRenderer(WIDTH, HEIGHT)) {
             BufferedImage plain = renderer.render(scene.snapshot(), "edit-overlay-off");
@@ -46,7 +46,7 @@ class EditOverlayPassTest {
     }
 
     /** The colour at a place given in the space of the object. */
-    private static int at(BufferedImage image, SceneSnapshot scene, SceneObject object, float x, float y, float z) {
+    private static int at(BufferedImage image, SceneSnapshot scene, PlacedObject object, float x, float y, float z) {
         ViewMapping.Point pixel = new ViewMapping(scene.camera(), WIDTH, HEIGHT)
                 .project(Matrix4f.transformPoint(object.modelMatrix(), new Vector3f(x, y, z))).orElseThrow();
         return image.getRGB((int) pixel.x(), (int) pixel.y());

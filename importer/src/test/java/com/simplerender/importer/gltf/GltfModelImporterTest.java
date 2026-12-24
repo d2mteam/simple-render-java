@@ -14,7 +14,8 @@ import com.simplerender.asset.UvTransform;
 import com.simplerender.asset.node.NodeGraph;
 import com.simplerender.math.Vector3f;
 import com.simplerender.importer.ModelImporter.ImportedModel;
-import com.simplerender.importer.ModelImporter.ImportedPrimitive;
+import com.simplerender.importer.ModelImporter.ImportedNode;
+import com.simplerender.scene.ObjectContent;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -23,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
+import java.util.List;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,25 +47,31 @@ class GltfModelImporterTest {
                  "bufferViews":[{"buffer":0,"byteLength":36}],
                  "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}
                 """.formatted(dataUri(floats(TRIANGLE)));
-        MeshData mesh = importSingle(json).meshData();
+        MeshData mesh = mesh(importSingle(json)).mesh();
         assertArrayEquals(new int[] { 0, 1, 2 }, mesh.indices());
         assertArrayEquals(new float[] { 0, 0, 1, 0, 0, 1, 0, 0, 1 }, mesh.normals(), EPSILON);
     }
 
     @Test
-    void combinesNodeTransformsDownTheHierarchy() throws Exception {
-        // parent: translate (10, 0, 0); child: matrix that scales by 2.
+    void keepsTheTreeOfTheNodesThatHaveMeshes() throws Exception {
+        // parent: translate (10, 0, 0), child: matrix that scales by 2, and a second child without anything to see
         String json = """
                 {"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
-                 "nodes":[{"translation":[10,0,0],"children":[1]},
-                          {"mesh":0,"matrix":[2,0,0,0, 0,2,0,0, 0,0,2,0, 0,0,0,1]}],
+                 "nodes":[{"translation":[10,0,0],"children":[2,1]},
+                          {"mesh":0,"matrix":[2,0,0,0, 0,2,0,0, 0,0,2,0, 0,0,0,1]},{"name":"camera"}],
                  "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
                  "buffers":[{"byteLength":36,"uri":"%s"}],
                  "bufferViews":[{"buffer":0,"byteLength":36}],
                  "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}
                 """.formatted(dataUri(floats(TRIANGLE)));
-        float[] transform = importSingle(json).transform();
-        assertArrayEquals(new float[] { 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 10, 0, 0, 1 }, transform, EPSILON);
+        Path file = Files.writeString(dir.resolve("tree.gltf"), json);
+        List<ImportedNode> nodes = new GltfModelImporter().importModel(file).nodes();
+        assertEquals(2, nodes.size());
+        assertEquals(new ObjectContent.Empty(), nodes.get(0).content());
+        assertEquals(10, nodes.get(0).matrix()[12]);
+        assertEquals(0, nodes.get(1).parent());
+        assertArrayEquals(new float[] { 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1 }, nodes.get(1).matrix(),
+                EPSILON);
     }
 
     @Test
@@ -77,7 +85,7 @@ class GltfModelImporterTest {
                  "bufferViews":[{"buffer":0,"byteLength":36}],
                  "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}
                 """.formatted(dataUri(floats(TRIANGLE)));
-        float[] m = importSingle(json).transform();
+        float[] m = importSingle(json).matrix();
         assertEquals(0.0f, m[0], EPSILON);
         assertEquals(1.0f, m[1], EPSILON);
         assertEquals(-1.0f, m[4], EPSILON);
@@ -105,7 +113,7 @@ class GltfModelImporterTest {
                    {"bufferView":1,"componentType":5121,"normalized":true,"count":3,"type":"VEC2"},
                    {"bufferView":2,"componentType":5123,"count":3,"type":"SCALAR"}]}
                 """.formatted(dataUri(bin.array()));
-        MeshData mesh = importSingle(json).meshData();
+        MeshData mesh = mesh(importSingle(json)).mesh();
         assertArrayEquals(new int[] { 2, 1, 0 }, mesh.indices());
         assertArrayEquals(new float[] { 0, 0, 0, 5, 6, 7, 0, 1, 0 }, mesh.positions(), EPSILON);
         assertArrayEquals(new float[] { 0, 0, 1, 0, 0, 1 }, mesh.texCoords0(), EPSILON);
@@ -131,8 +139,8 @@ class GltfModelImporterTest {
         Files.write(file, glb.array());
 
         ImportedModel model = new GltfModelImporter().importModel(file);
-        assertEquals(1, model.primitives().size());
-        assertArrayEquals(TRIANGLE, model.primitives().get(0).meshData().positions(), EPSILON);
+        assertEquals(1, model.nodes().size());
+        assertArrayEquals(TRIANGLE, mesh(model.nodes().get(0)).mesh().positions(), EPSILON);
     }
 
     @Test
@@ -151,7 +159,7 @@ class GltfModelImporterTest {
                  "bufferViews":[{"buffer":0,"byteLength":36}],
                  "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}
                 """.formatted(pngDataUri(), dataUri(floats(TRIANGLE)));
-        MaterialData material = importSingle(json).materialData();
+        MaterialData material = mesh(importSingle(json)).material();
         assertEquals(new Vector3f(0.5f, 0.25f, 1), material.baseColor());
         assertEquals(MaterialData.AlphaMode.MASK, material.alphaMode());
         assertEquals(0.3f, material.alphaCutoff(), EPSILON);
@@ -189,9 +197,9 @@ class GltfModelImporterTest {
                  "bufferViews":[{"buffer":0,"byteLength":36}],
                  "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}
                 """.formatted(pngDataUri(), dataUri(floats(TRIANGLE)));
-        ImportedPrimitive primitive = importSingle(json);
-        assertEquals("Crate", primitive.name());
-        MaterialData material = primitive.materialData();
+        ImportedNode node = importSingle(json);
+        assertEquals("Crate", node.name());
+        MaterialData material = mesh(node).material();
         assertEquals(4.0f, material.emissiveStrength());
         assertEquals(0.5f, material.normalStrength());
         assertEquals(0.25f, material.occlusionStrength());
@@ -224,7 +232,7 @@ class GltfModelImporterTest {
                  "bufferViews":[{"buffer":0,"byteLength":36}],
                  "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]}
                 """.formatted(pngDataUri(), dataUri(floats(TRIANGLE)));
-        MaterialData material = importSingle(json).materialData();
+        MaterialData material = mesh(importSingle(json)).material();
         assertTrue(material.texture(TextureMap.BASE_COLOR).isEmpty());
         assertTrue(material.texture(TextureMap.EMISSIVE).isPresent());
         assertEquals(Vector3f.ZERO, material.baseColor());
@@ -235,9 +243,9 @@ class GltfModelImporterTest {
         // Two quads compressed with gltf-pipeline -d (see scene layout in the file).
         Path file = Path.of(getClass().getResource("/draco/quads-draco.gltf").toURI());
         ImportedModel model = new GltfModelImporter().importModel(file);
-        assertEquals(2, model.primitives().size());
-        for (ImportedPrimitive primitive : model.primitives()) {
-            MeshData mesh = primitive.meshData();
+        assertEquals(2, model.nodes().size());
+        for (ImportedNode node : model.nodes()) {
+            MeshData mesh = mesh(node).mesh();
             assertEquals(4, mesh.vertexCount());
             assertEquals(6, mesh.indices().length);
             assertEquals(Math.sqrt(2), mesh.boundsRadius(), 1e-2); // unit quad from -1..1, quantised
@@ -246,12 +254,16 @@ class GltfModelImporterTest {
 
     // ---- helpers ----
 
-    private ImportedPrimitive importSingle(String json) throws Exception {
+    private ImportedNode importSingle(String json) throws Exception {
         Path file = dir.resolve("model.gltf");
         Files.writeString(file, json);
         ImportedModel model = new GltfModelImporter().importModel(file);
-        assertEquals(1, model.primitives().size());
-        return model.primitives().get(0);
+        assertEquals(1, model.nodes().size());
+        return model.nodes().get(0);
+    }
+
+    private static ObjectContent.Mesh mesh(ImportedNode node) {
+        return (ObjectContent.Mesh) node.content();
     }
 
     private static byte[] floats(float... values) {

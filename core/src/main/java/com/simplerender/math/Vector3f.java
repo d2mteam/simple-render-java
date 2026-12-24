@@ -37,4 +37,10 @@ public record Vector3f(float x, float y, float z) {
         float length = length();
         return length == 0.0f ? ZERO : scale(1.0f / length);
     }
+
+    /** Some unit vector at a right angle to this one, which must not be zero. */
+    public Vector3f anyPerpendicular() {
+        Vector3f axis = Math.abs(x) < 0.9f * length() ? new Vector3f(1.0f, 0.0f, 0.0f) : new Vector3f(0.0f, 1.0f, 0.0f);
+        return axis.cross(this).normalize();
+    }
 }

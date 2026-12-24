@@ -34,18 +34,19 @@ final class MeshTarget implements Transformation.Target {
 
     /**
      * @param original  the object to go back to; for something that was just extruded, still without it
+     * @param toWorld   matrix from the space of the shape to the world
      * @param shape     what to start from
      * @param selection what is moved
      * @param withShape makes the object with another shape
      */
-    MeshTarget(SceneObject original, Shape shape, MeshSelection selection,
+    MeshTarget(SceneObject original, float[] toWorld, Shape shape, MeshSelection selection,
             Function<Edited<?>, SceneObject> withShape) {
         this.original = original;
+        this.toWorld = toWorld;
         this.shape = shape;
         this.mesh = shape.cage();
         this.selection = selection;
         this.withShape = withShape;
-        toWorld = original.modelMatrix();
         toLocal = Matrix4f.invert(toWorld);
         center = Matrix4f.transformPoint(toWorld, MeshOperations.average(
                 selection.vertices(mesh).stream().map(mesh.vertices()::get).toList()));

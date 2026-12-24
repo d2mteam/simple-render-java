@@ -24,6 +24,7 @@ import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.Project;
 import com.simplerender.scene.SceneObject;
+import com.simplerender.scene.SceneTree;
 import com.simplerender.scene.Transform;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -48,7 +49,7 @@ import java.util.function.ToIntFunction;
  */
 public final class ProjectFile {
     private static final String KEY = "simpleRender";
-    private static final int VERSION = 1;
+    private static final int VERSION = 2; // 1 had no parents
 
     private ProjectFile() {
     }
@@ -59,50 +60,43 @@ public final class ProjectFile {
     public static void save(Project project, Path path) throws IOException {
         GltfModelExporter exporter = new GltfModelExporter();
         Gson gson = gson(image -> exporter.file.addBytes(image.toRadiance(), 0), null);
-        Map<List<Object>, Integer> meshes = new HashMap<>(); // by mesh data and material
+        SceneTree tree = new SceneTree(project.objects());
+        List<Long> ids = project.objects().stream().map(SceneObject::id).toList();
         JsonArray objects = new JsonArray();
-        JsonArray nodes = new JsonArray();
         GltfAnimationWriter animations = new GltfAnimationWriter(exporter);
         Map<Integer, JsonObject> animated = new LinkedHashMap<>(); // by the number of the animation writer
         for (SceneObject object : project.objects()) {
             JsonObject json = new JsonObject();
             json.addProperty("name", object.name());
+            tree.parent(object).ifPresent(parent -> json.addProperty("parent", ids.indexOf(parent.id())));
             json.addProperty("visible", object.visible());
             json.add("transform", gson.toJsonTree(object.transform()));
             switch (object.content()) {
                 case ObjectContent.Mesh content -> {
                     json.add("localMatrix", gson.toJsonTree(content.localMatrix()));
-                    if (content.mesh().indexBuffer().limit() == 0) {
-                        // glTF does not allow a mesh without triangles; what it was made from is still kept.
-                        json.addProperty("material", exporter.materials.add(content.material()));
+                    json.addProperty("material", exporter.materials.add(content.material()));
+                    if (!GltfModelExporter.hasTriangles(object)) {
+                        // What it was made from is still kept.
                         json.add("empty", GltfExtras.ofShape(content.mesh().shape(), new float[0]));
-                        break;
-                    }
-                    if (content.motion() != null) {
+                    } else if (content.motion() != null) {
                         // The mesh, its skin and its morph targets are written once, not bent.
-                        int[] written = animations.add(object, content, object.visible(), true);
+                        int[] written = animations.add(object, content, tree.isShown(object), true);
                         animated.put(written[0], json);
                         json.addProperty("mesh", written[1]);
-                        json.addProperty("material", exporter.materials.add(content.material()));
-                        break;
-                    }
-                    int mesh = meshes.computeIfAbsent(List.of(content.mesh(), content.material()),
-                            key -> exporter.addMesh(object.name(), content));
-                    json.addProperty("mesh", mesh);
-                    json.addProperty("material", exporter.materials.add(content.material()));
-                    if (object.visible()) {
-                        nodes.add(exporter.addNode(object, content, mesh));
+                    } else {
+                        json.addProperty("mesh", exporter.addMesh(object.name(), content));
                     }
                 }
                 case ObjectContent.Lamp lamp -> json.add("light", gson.toJsonTree(lamp.light()));
                 case ObjectContent.Emitter emitter -> json.add("emitter", gson.toJsonTree(emitter.settings()));
+                case ObjectContent.Empty empty -> json.addProperty("group", true);
             }
             objects.add(json);
         }
+        exporter.addScene(project.objects().stream().filter(tree::isShown).toList(), animations);
 
         JsonObject content = new JsonObject();
         if (!animated.isEmpty()) {
-            animations.finish().forEach(nodes::add);
             animated.forEach((number, json) -> json.add("motion", gson.toJsonTree(animations.part(number, false))));
             content.add("rigs", gson.toJsonTree(animations.rigs()));
         }
@@ -114,12 +108,6 @@ public final class ProjectFile {
         JsonObject extras = new JsonObject();
         extras.add(KEY, content);
         exporter.file.root().add("extras", extras);
-        if (!nodes.isEmpty()) {
-            JsonObject scene = new JsonObject();
-            scene.add("nodes", nodes);
-            exporter.file.add("scenes", scene);
-            exporter.file.root().addProperty("scene", 0);
-        }
         exporter.file.save(path);
     }
 
@@ -171,6 +159,8 @@ public final class ProjectFile {
             } else if (json.has("emitter")) {
                 what = new ObjectContent.Emitter(settings(gson, json.getAsJsonObject("emitter"),
                         EmitterPreset.FIRE.settings(), EmitterSettings.class));
+            } else if (json.has("group")) {
+                what = new ObjectContent.Empty();
             } else {
                 MeshData data = json.has("mesh")
                         ? mesh(document, importer, json.get("mesh").getAsInt(), meshes)
@@ -196,6 +186,13 @@ public final class ProjectFile {
             objects.add(SceneObject.create(json.get("name").getAsString(), transform, what)
                     .withVisible(json.get("visible").getAsBoolean()));
         }
+        for (int i = 0; i < objects.size(); i++) {
+            int parent = GltfDocument.intOr(content.getAsJsonArray("objects").get(i).getAsJsonObject(), "parent", -1);
+            if (parent >= 0) {
+                objects.set(i, objects.get(i).withParent(objects.get(parent).id()));
+            }
+        }
+        require(new SceneTree(objects).isComplete());
         Environment environment = settings(gson, content.getAsJsonObject("environment"), Environment.DEFAULT,
                 Environment.class);
         CameraPose camera = settings(gson, content.getAsJsonObject("camera"), new Camera().pose(), CameraPose.class);

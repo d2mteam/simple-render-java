@@ -1,6 +1,5 @@
 package com.simplerender.scene;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -54,19 +53,6 @@ class SceneTest {
         assertTrue(scene.find(b.id()).isEmpty());
         scene.insert(index, b);
         assertEquals(List.of("a", "b", "c"), scene.objects().stream().map(SceneObject::name).toList());
-    }
-
-    @Test
-    void importedPositionBecomesTheObjectsPosition() {
-        float[] imported = { 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 10, 0, 0, 1 }; // scale 2, x + 10
-        SceneObject object = SceneObject.mesh("a", CUBE, MaterialData.DEFAULT, imported);
-        assertEquals(new Vector3f(10, 0, 0), object.transform().position());
-        assertArrayEquals(imported, object.modelMatrix());
-
-        // The user's scale is applied around the object's own origin, so it stays where it is.
-        SceneObject scaled = object.withTransform(object.transform().withScale(new Vector3f(3, 3, 3)));
-        assertEquals(6.0f, scaled.modelMatrix()[0]);
-        assertEquals(10.0f, scaled.modelMatrix()[12]);
     }
 
     private static SceneObject mesh(String name) {

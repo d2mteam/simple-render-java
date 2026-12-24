@@ -14,7 +14,7 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.VBox;
 
 /**
- * The "Object" tab: name, visibility, position, rotation and scale of the active object, and
+ * The "Object" tab: name, visibility, position, rotation and scale of the active object in what it belongs to, and
  * whatever its content has (curve, material, light or emitter).
  *
  * <p>The rows are made once for each object and kept up to date with {@link Form#refresh}; they
@@ -31,7 +31,7 @@ final class ObjectProperties {
     private Form<SceneObject> form;
     private long shownId = -1;
     private Class<?> shownKind;
-    private Rig shownRig; // null for an object that is not animated
+    private Rig shownRig; // null if nothing in the object is animated
 
     ObjectProperties(Document document, Executor executor, StatusBar status, Runnable openNodes) {
         this.document = document;
@@ -85,6 +85,10 @@ final class ObjectProperties {
         Form<SceneObject> basics = form.section("Object", true);
         basics.text("Name", SceneObject::name, SceneObject::withName);
         basics.check("Visible", SceneObject::visible, SceneObject::withVisible);
+        Label parent = new Label();
+        basics.add("Belongs to", parent, o -> parent.setText(
+                document.tree().parent(o).map(SceneObject::name).orElse(""))).showIf(o ->
+                        document.tree().parent(o).isPresent());
 
         Form<SceneObject> transform = form.section("Transform", true);
         transform.vector("Position", 0.01, 3, o -> o.transform().position(),
@@ -94,23 +98,25 @@ final class ObjectProperties {
         transform.vector("Scale", 0.01, 3, o -> o.transform().scale(),
                 (o, v) -> o.withTransform(o.transform().withScale(v)));
 
+        if (shownRig != null) {
+            AnimationRows.addTo(form, document, shownRig);
+        }
         switch (object.content()) {
             case ObjectContent.Mesh mesh -> {
-                if (mesh.motion() != null) {
-                    AnimationRows.addTo(form, document, mesh.motion());
-                }
                 SplineRows.addTo(form);
                 ModifierRows.addTo(form);
                 MaterialRows.addTo(form, executor, status, openNodes);
             }
             case ObjectContent.Lamp lamp -> LightRows.addTo(form);
             case ObjectContent.Emitter emitter -> EmitterRows.addTo(form);
+            case ObjectContent.Empty empty -> { }
         }
         scroll.setContent(content);
         form.refresh();
     }
 
-    private static Rig rig(SceneObject object) {
-        return object.motion() == null ? null : object.motion().rig();
+    /** The rig of the first animated mesh in what belongs to the object. */
+    private Rig rig(SceneObject object) {
+        return AnimationRows.animated(document, object).stream().findFirst().map(o -> o.motion().rig()).orElse(null);
     }
 }

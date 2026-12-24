@@ -10,6 +10,7 @@ import com.simplerender.asset.MaterialPreset;
 import com.simplerender.asset.MeshData;
 import com.simplerender.asset.PrimitiveMeshes;
 import com.simplerender.asset.spline.PrimitiveSplines;
+import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
 import com.simplerender.particle.EmitterPreset;
 import com.simplerender.scene.Camera;
@@ -35,7 +36,8 @@ class ProjectFileTest {
         MeshData vase = PrimitiveSplines.vase().toMeshData();
         MaterialData denim = MaterialPreset.DENIM.material();
         Transform turned = new Transform(new Vector3f(1, 5, -2), new Vector3f(20, 370, 40), new Vector3f(1, 2, 3));
-        float[] slanted = Transform.IDENTITY.withRotation(new Vector3f(0, 0, 45)).matrix();
+        float[] slanted = Matrix4f.multiply(turned.matrix(),
+                Transform.IDENTITY.withRotation(new Vector3f(0, 0, 45)).matrix()); // no transform can do this
         // Wide enough for runs, with values from very dark to very bright.
         float[] pixels = new float[64 * 4 * 3];
         for (int i = 0; i < pixels.length; i++) {
@@ -54,9 +56,11 @@ class ProjectFileTest {
         post.toneMapper = PostProcessSettings.ToneMapper.AGX;
         post.exposure = 1.7f;
         post.depthOfField = true;
+        SceneObject group = SceneObject.empty("Group", turned);
         List<SceneObject> objects = List.of(
-                SceneObject.mesh("Bình", vase, denim, slanted).withTransform(turned),
+                SceneObject.mesh("Bình", vase, denim, slanted).withParent(group.id()),
                 SceneObject.mesh("Copy", vase, denim, null).withVisible(false),
+                group,
                 SceneObject.mesh("Cube", PrimitiveMeshes.cube(1), MaterialData.DEFAULT, null),
                 SceneObject.light("Spot", turned, Light.defaults(Light.Type.SPOT).with(d -> d.intensity = 3)),
                 SceneObject.emitter("Snow", Transform.at(0, 3, 0), EmitterPreset.SNOW.settings()));
@@ -72,6 +76,8 @@ class ProjectFileTest {
             assertEquals(before.name(), after.name());
             assertEquals(before.visible(), after.visible());
             assertEquals(before.transform(), after.transform());
+            assertEquals(before.parent() == SceneObject.NO_PARENT ? SceneObject.NO_PARENT
+                    : opened.objects().get(2).id(), after.parent());
             if (before.content() instanceof ObjectContent.Mesh mesh) {
                 ObjectContent.Mesh loaded = (ObjectContent.Mesh) after.content();
                 assertArrayEquals(mesh.localMatrix(), loaded.localMatrix());

@@ -8,6 +8,7 @@ import com.simplerender.asset.Shape;
 import com.simplerender.importer.ModelImporter;
 import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
+import com.simplerender.scene.ObjectContent;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -22,17 +23,15 @@ import org.slf4j.LoggerFactory;
 /**
  * Imports glTF 2.0 files ({@code .gltf} and {@code .glb}).
  *
- * <p>Walks the node tree of the default scene, turns every mesh primitive into a
- * {@link MeshData} with the node's accumulated world transform, and loads its material.
- * Supports sparse accessors, normalised integer attributes and Draco-compressed meshes.
+ * <p>Keeps the node tree of the default scene, as far as there are meshes in it. A mesh with several primitives
+ * becomes several objects in one. What clips or joints move is not at its place in the tree, but in the node that
+ * holds all of its bones.
+ *
+ * <p>Supports sparse accessors, normalised integer attributes and Draco-compressed meshes.
  */
 public final class GltfModelImporter implements ModelImporter {
     private static final Logger logger = LoggerFactory.getLogger(GltfModelImporter.class);
     private static final String DRACO = "KHR_draco_mesh_compression";
-
-    /** A primitive found while walking the nodes, before its material is loaded. */
-    private record FoundPrimitive(String name, GltfAnimationReader.Result shape, int materialIndex) {
-    }
 
     /** The vertices of a primitive, and the attributes that came out of the Draco decoder, or {@code null}. */
     record ReadPrimitive(MeshData mesh, Map<String, float[]> decoded) {
@@ -52,25 +51,16 @@ public final class GltfModelImporter implements ModelImporter {
             throw new IllegalStateException("Failed to read glTF file: " + path, e);
         }
 
-        List<FoundPrimitive> found = new ArrayList<>();
-        GltfAnimationReader animations = new GltfAnimationReader(document);
+        Walk walk = new Walk(document);
         for (int node : rootNodes(document)) {
-            visitNode(document, animations, node, Matrix4f.identity(), found);
+            walk.visit(node, -1, Matrix4f.identity());
         }
-
-        GltfMaterialLoader materials = new GltfMaterialLoader(document);
-        List<ImportedPrimitive> primitives = new ArrayList<>();
-        for (FoundPrimitive primitive : found) {
-            float scale = Matrix4f.averageScale(primitive.shape().transform());
-            primitives.add(new ImportedPrimitive(
-                    primitive.name(), primitive.shape().mesh(), materials.load(primitive.materialIndex(), scale),
-                    primitive.shape().transform(), primitive.shape().motion()));
-        }
-        logger.info("Imported {} primitive(s) from {}", primitives.size(), path.getFileName());
+        List<ImportedNode> nodes = walk.finish();
+        logger.info("Imported {} object(s) from {}", nodes.size(), path.getFileName());
         JsonObject asset = document.root().getAsJsonObject("asset");
         boolean placed = asset != null && asset.has("generator")
                 && asset.get("generator").getAsString().equals(GltfModelExporter.GENERATOR);
-        return new ImportedModel(primitives, placed);
+        return new ImportedModel(nodes, placed);
     }
 
     // ---- Scene graph ------------------------------------------------------------------------
@@ -101,30 +91,112 @@ public final class GltfModelImporter implements ModelImporter {
         return roots;
     }
 
-    private void visitNode(GltfDocument document, GltfAnimationReader animations, int nodeIndex,
-            float[] parentTransform, List<FoundPrimitive> out) {
-        JsonObject node = document.object("nodes", nodeIndex);
-        if (node == null) {
-            return;
+    /** Goes through the nodes from the top down, and collects what becomes of them. */
+    private final class Walk {
+        private final GltfDocument document;
+        private final GltfAnimationReader animations;
+        private final GltfMaterialLoader materials;
+        private final List<ImportedNode> nodes = new ArrayList<>();
+        private final List<ImportedNode> moving = new ArrayList<>(); // their parents are still nodes of the file
+        private final Map<Integer, Integer> numbers = new HashMap<>(); // from a node of the file to one of ours
+
+        Walk(GltfDocument document) {
+            this.document = document;
+            animations = new GltfAnimationReader(document);
+            materials = new GltfMaterialLoader(document);
         }
-        float[] transform = Matrix4f.multiply(parentTransform, localTransform(node));
-        if (node.has("mesh")) {
-            JsonObject mesh = document.object("meshes", node.get("mesh").getAsInt());
-            JsonArray primitives = mesh == null ? new JsonArray() : GltfDocument.array(mesh, "primitives");
+
+        /**
+         * Adds a node with all that is below it, unless there is nothing to see.
+         *
+         * @param parentWorld the matrix from the parent to the world
+         * @return whether something was added
+         */
+        boolean visit(int nodeIndex, int parent, float[] parentWorld) {
+            JsonObject node = document.object("nodes", nodeIndex);
+            if (node == null) {
+                return false;
+            }
+            float[] matrix = localTransform(node);
+            float[] world = Matrix4f.multiply(parentWorld, matrix);
+            int index = nodes.size();
+            numbers.put(nodeIndex, index);
+            JsonObject mesh = node.has("mesh") ? document.object("meshes", node.get("mesh").getAsInt()) : null;
             String name = name(node, mesh);
+            List<ImportedNode> parts = parts(nodeIndex, index, mesh, name, world);
+            ObjectContent own = parts.size() == 1 ? parts.getFirst().content() : null;
+            boolean seen = !parts.isEmpty() || animations.isHolder(nodeIndex);
+            nodes.add(null); // its place, before its children
+            if (parts.size() > 1) {
+                nodes.addAll(parts);
+            }
+            for (JsonElement child : GltfDocument.array(node, "children")) {
+                int childIndex = child.getAsInt();
+                ObjectContent slanted = own == null ? slantedMesh(childIndex, world) : null;
+                own = slanted != null ? slanted : own;
+                seen |= slanted != null || visit(childIndex, index, world);
+            }
+            if (seen) {
+                nodes.set(index, new ImportedNode(name, parent, matrix, own != null ? own : new ObjectContent.Empty()));
+            } else {
+                nodes.subList(index, nodes.size()).clear();
+            }
+            return seen;
+        }
+
+        /** The mesh of nodes that only exist because their parent could not hold it (see {@link Slant}), or null. */
+        private ObjectContent.Mesh slantedMesh(int nodeIndex, float[] parentWorld) {
+            JsonObject node = document.object("nodes", nodeIndex);
+            if (node == null || !GltfExtras.isSlanted(node)) {
+                return null;
+            }
+            float[] matrix = localTransform(node);
+            float[] world = Matrix4f.multiply(parentWorld, matrix);
+            if (!node.has("mesh")) {
+                JsonArray children = GltfDocument.array(node, "children");
+                ObjectContent.Mesh inner = children.size() == 1
+                        ? slantedMesh(children.get(0).getAsInt(), world) : null;
+                return inner == null ? null
+                        : inner.withLocalMatrix(Matrix4f.multiply(matrix, inner.localMatrix()));
+            }
+            List<ImportedNode> parts = parts(nodeIndex, -1, document.object("meshes", node.get("mesh").getAsInt()),
+                    null, world);
+            return parts.size() == 1
+                    ? ((ObjectContent.Mesh) parts.getFirst().content()).withLocalMatrix(matrix) : null;
+        }
+
+        /** The primitives of a mesh that are where its node is. The others go to {@link #moving}. */
+        private List<ImportedNode> parts(int nodeIndex, int parent, JsonObject mesh, String name, float[] world) {
+            List<ImportedNode> parts = new ArrayList<>();
+            JsonArray primitives = mesh == null ? new JsonArray() : GltfDocument.array(mesh, "primitives");
             for (int i = 0; i < primitives.size(); i++) {
                 JsonObject primitive = primitives.get(i).getAsJsonObject();
                 ReadPrimitive read = readPrimitive(document, primitive, mesh);
-                if (read != null) {
-                    String primitiveName = name != null && primitives.size() > 1 ? name + " " + (i + 1) : name;
-                    out.add(new FoundPrimitive(primitiveName,
-                            animations.apply(nodeIndex, primitive, read.mesh(), read.decoded(), transform),
-                            GltfDocument.intOr(primitive, "material", -1)));
+                if (read == null) {
+                    continue;
                 }
+                GltfAnimationReader.Result shape =
+                        animations.apply(nodeIndex, primitive, read.mesh(), read.decoded());
+                boolean moves = shape.matrix() != null;
+                float scale = Matrix4f.averageScale(moves ? shape.matrix() : world);
+                (moves ? moving : parts).add(new ImportedNode(
+                        name != null && primitives.size() > 1 ? name + " " + (i + 1) : name,
+                        moves ? animations.holder(nodeIndex) : parent,
+                        moves ? shape.matrix() : Matrix4f.identity(),
+                        new ObjectContent.Mesh(shape.mesh(),
+                                materials.load(GltfDocument.intOr(primitive, "material", -1), scale),
+                                Matrix4f.identity(), shape.motion())));
             }
+            return parts;
         }
-        for (JsonElement child : GltfDocument.array(node, "children")) {
-            visitNode(document, animations, child.getAsInt(), transform, out);
+
+        /** All that was found. */
+        List<ImportedNode> finish() {
+            for (ImportedNode node : moving) {
+                nodes.add(new ImportedNode(node.name(), numbers.getOrDefault(node.parent(), -1), node.matrix(),
+                        node.content()));
+            }
+            return nodes;
         }
     }
 

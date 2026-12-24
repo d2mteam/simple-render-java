@@ -18,14 +18,14 @@ public final class Picker {
     private Picker() {
     }
 
-    /** The nearest visible mesh on the ray. Triangles count from both sides. */
-    public static Optional<Hit> pick(Ray ray, List<SceneObject> objects) {
+    /** The nearest mesh on the ray. Triangles count from both sides. */
+    public static Optional<Hit> pick(Ray ray, List<PlacedObject> objects) {
         Hit nearest = null;
-        for (SceneObject object : objects) {
-            if (object.visible() && object.content() instanceof ObjectContent.Mesh mesh) {
+        for (PlacedObject object : objects) {
+            if (object.content() instanceof ObjectContent.Mesh mesh) {
                 float distance = distance(ray, mesh.mesh(), object.modelMatrix());
                 if (distance < (nearest == null ? Float.POSITIVE_INFINITY : nearest.distance())) {
-                    nearest = new Hit(object, distance);
+                    nearest = new Hit(object.object(), distance);
                 }
             }
         }

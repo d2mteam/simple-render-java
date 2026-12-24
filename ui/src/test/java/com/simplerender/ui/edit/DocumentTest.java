@@ -71,6 +71,44 @@ class DocumentTest {
         }
     }
 
+    @Test
+    void branchesAreCopiedAndDeletedAsAWhole() {
+        Document document = new Document(new Scene());
+        SceneObject group = SceneObject.empty("Group", Transform.at(1, 0, 0));
+        SceneObject cube = SceneObject.mesh("Cube", PrimitiveMeshes.cube(1), MaterialData.DEFAULT, null)
+                .withParent(group.id());
+        document.add(List.of(group, cube));
+        document.commit("Add");
+        assertEquals(List.of(group), document.selection()); // the top stands for all of it
+
+        document.duplicateSelection();
+        document.commit("Duplicate");
+        SceneObject copy = document.active().orElseThrow();
+        assertEquals(4, document.objects().size());
+        assertEquals(List.of("Cube 2"), document.tree().children(copy.id()).stream().map(SceneObject::name).toList());
+
+        assertEquals(2, document.deleteSelection());
+        document.commit("Delete");
+        assertEquals(List.of(group, cube), document.objects());
+        document.undo();
+        assertEquals(1, document.tree().children(copy.id()).size());
+    }
+
+    @Test
+    void anObjectStaysWhereItIsWhenItGetsAnotherParent() {
+        Document document = new Document(new Scene());
+        SceneObject group = SceneObject.empty("Group", Transform.at(1, 2, 3));
+        SceneObject other = SceneObject.empty("Child", Transform.at(5, 5, 5));
+        document.add(List.of(group, other));
+        document.setParent(List.of(other), group.id());
+        SceneObject child = document.find(other.id()).orElseThrow();
+        assertEquals(new Vector3f(4, 3, 2), child.transform().position());
+        assertEquals(new Vector3f(5, 5, 5), document.tree().place(child).position());
+
+        document.setParent(List.of(group), other.id()); // it belongs to the group itself
+        assertEquals(group, document.find(group.id()).orElseThrow());
+    }
+
     private static void move(Document document, SceneObject moved, SceneObject original) {
         if (document.find(original.id()).isEmpty()) {
             document.add(List.of(original));

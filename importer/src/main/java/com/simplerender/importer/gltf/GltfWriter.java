@@ -55,6 +55,15 @@ final class GltfWriter {
         return root.getAsJsonArray(list).size() - 1;
     }
 
+    /** Puts a node into another one; both are numbers from {@link #add}. */
+    void addChild(int parent, int child) {
+        JsonObject node = root.getAsJsonArray("nodes").get(parent).getAsJsonObject();
+        if (!node.has("children")) {
+            node.add("children", new JsonArray());
+        }
+        node.getAsJsonArray("children").add(child);
+    }
+
     /** Like {@link #add}, but an item that is already there is used again. */
     int addShared(String list, JsonObject item) {
         return sharedItems.computeIfAbsent(item, i -> add(list, i));

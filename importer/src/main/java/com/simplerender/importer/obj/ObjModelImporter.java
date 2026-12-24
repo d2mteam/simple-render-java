@@ -1,8 +1,9 @@
 package com.simplerender.importer.obj;
 
 import com.simplerender.asset.MaterialData;
-import com.simplerender.math.Matrix4f;
 import com.simplerender.importer.ModelImporter;
+import com.simplerender.math.Matrix4f;
+import com.simplerender.scene.ObjectContent;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -48,7 +49,7 @@ public final class ObjModelImporter implements ModelImporter {
             nameCount.merge(String.valueOf(group.name), 1, Integer::sum);
         }
 
-        List<ImportedPrimitive> primitives = new ArrayList<>();
+        List<ImportedNode> nodes = new ArrayList<>();
         Set<String> unknownMaterials = new HashSet<>();
         for (ObjFile.Group group : groups) {
             MaterialData material = MaterialData.DEFAULT;
@@ -66,12 +67,13 @@ public final class ObjModelImporter implements ModelImporter {
             if (name != null && nameCount.get(name) > 1 && group.material != null) {
                 name += " [" + group.material + "]"; // one object with several materials
             }
-            primitives.add(new ImportedPrimitive(name, meshes.build(group), material, Matrix4f.identity()));
+            nodes.add(new ImportedNode(name, -1, Matrix4f.identity(),
+                    new ObjectContent.Mesh(meshes.build(group), material, Matrix4f.identity())));
         }
-        if (primitives.isEmpty()) {
+        if (nodes.isEmpty()) {
             throw new IllegalArgumentException(path.getFileName() + " contains no faces");
         }
-        return new ImportedModel(primitives);
+        return new ImportedModel(nodes);
     }
 
     /** All materials of the {@code mtllib} lines, later libraries overriding earlier ones. */

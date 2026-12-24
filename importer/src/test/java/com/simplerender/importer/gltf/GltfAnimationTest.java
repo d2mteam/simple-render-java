@@ -2,10 +2,9 @@ package com.simplerender.importer.gltf;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-import com.simplerender.importer.ModelImporter.ImportedPrimitive;
+import com.simplerender.importer.ModelImporter.ImportedNode;
 import com.simplerender.importer.ModelImporters;
 import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
@@ -59,21 +58,21 @@ class GltfAnimationTest {
     @Test
     void readsSkinAndClipOnlyForWhatMoves() throws Exception {
         List<SceneObject> objects = new ModelImporters().load(file(2));
-        ObjectContent.Mesh skinned = (ObjectContent.Mesh) objects.get(0).content();
-
+        assertEquals("skin", objects.get(0).name()); // holds the other two
         assertNull(((ObjectContent.Mesh) objects.get(1).content()).motion());
+        ObjectContent.Mesh skinned = (ObjectContent.Mesh) objects.get(2).content();
+
         assertEquals("rise", skinned.motion().rig().clips().get(0).name());
         // At rest the joint undoes its inverse bind matrix, and the node of a skinned mesh does not count.
         assertArrayEquals(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, skinned.mesh().positions(), 1e-6f);
-        ObjectContent.Mesh later = (ObjectContent.Mesh) objects.get(0).shownAt(1.5).content();
+        ObjectContent.Mesh later = (ObjectContent.Mesh) objects.get(2).shownAt(1.5).content();
         assertArrayEquals(new float[] { 0, 1, 0, 1, 1, 0, 0, 2, 0 }, later.mesh().positions(), 1e-6f);
     }
 
     @Test
     void opensWithoutADamagedAnimation() throws Exception {
-        ImportedPrimitive skinned = new GltfModelImporter().importModel(file(3)).primitives().get(0);
-        assertNotNull(skinned.meshData());
-        assertNull(skinned.motion());
-        assertEquals(0, skinned.transform()[12]); // its joint still places it, not its node
+        ImportedNode skinned = new GltfModelImporter().importModel(file(3)).nodes().get(1);
+        assertNull(((ObjectContent.Mesh) skinned.content()).motion());
+        assertEquals(0, skinned.matrix()[12]); // its joint still places it, not its node
     }
 }

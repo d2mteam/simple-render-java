@@ -38,15 +38,21 @@ final class GltfAnimationReader {
     /**
      * A primitive as it is put into the scene.
      *
-     * @param mesh      in its rest pose
-     * @param transform column-major matrix that places it, in the rest pose
-     * @param motion    {@code null} if nothing in the file moves it
+     * @param mesh   in its rest pose
+     * @param matrix column-major matrix that places it in its rest pose, in the node {@link #holder}, if joints or
+     *               clips do that; {@code null} if it is where its own node is
+     * @param motion {@code null} if nothing in the file moves it
      */
-    record Result(MeshData mesh, float[] transform, MeshMotion motion) {
+    record Result(MeshData mesh, float[] matrix, MeshMotion motion) {
     }
 
-    /** A rig and the number that each node of the file has in it, or -1. */
-    record Loaded(Rig rig, int[] index) {
+    /**
+     * A rig as it was read.
+     *
+     * @param index  the number that each node of the file has in it, or -1
+     * @param holder the node of the file that the rig is in, or -1
+     */
+    record Loaded(Rig rig, int[] index, int holder) {
     }
 
     private final GltfDocument document;
@@ -90,33 +96,43 @@ final class GltfAnimationReader {
     /**
      * Adds skin, morph targets and animation to a primitive of the mesh of a node.
      *
-     * @param base      the mesh as stored
-     * @param decoded   the attributes of a Draco primitive by name, or {@code null}
-     * @param transform the matrix of the node at rest
+     * @param base    the mesh as stored
+     * @param decoded the attributes of a Draco primitive by name, or {@code null}
      */
-    Result apply(int nodeIndex, JsonObject primitive, MeshData base, Map<String, float[]> decoded,
-            float[] transform) {
+    Result apply(int nodeIndex, JsonObject primitive, MeshData base, Map<String, float[]> decoded) {
         JsonObject file = document.object("nodes", nodeIndex);
         int skin = GltfDocument.intOr(file, "skin", -1);
         try {
             SavedPart part = parts.get(nodeIndex);
             if (part != null) {
-                return bend(saved.get(part.rig()), part.at(), skin, primitive, base, decoded, transform,
+                return bend(saved.get(part.rig()), part.at(), skin, primitive, base, decoded,
                         part.clip(), copies.computeIfAbsent(part.copy(), c -> MeshMotion.newCopy()), Vector3f.ZERO);
             }
             if (whole == null || whole.index()[nodeIndex] < 0) {
-                return new Result(base, transform, null);
+                return new Result(base, null, null);
             }
             int firstClip = whole.rig().clips().isEmpty() ? -1 : 0;
-            Result result = bend(whole, whole.index()[nodeIndex], skin, primitive, base, decoded, transform,
+            Result result = bend(whole, whole.index()[nodeIndex], skin, primitive, base, decoded,
                     firstClip, copy, Vector3f.ZERO);
             MeshMotion motion = result.motion();
             boolean moves = motion != null && moves(motion.node(), motion.skin(), motion.targets());
-            return moves ? result : new Result(result.mesh(), result.transform(), null);
+            // The joints have placed a skinned mesh, also one that keeps still.
+            return moves ? result : new Result(result.mesh(), skin < 0 ? null : result.matrix(), null);
         } catch (RuntimeException e) {
             logger.warn("Could not read how a mesh of {} moves; it does not", document.name(), e);
-            return new Result(base, transform, null);
+            return new Result(base, null, null);
         }
+    }
+
+    /** The node of the file that the mesh of a node is placed in if joints or clips place it, or -1. */
+    int holder(int nodeIndex) {
+        SavedPart part = parts.get(nodeIndex);
+        return part == null ? -1 : saved.get(part.rig()).holder();
+    }
+
+    /** Whether some rig is in this node. */
+    boolean isHolder(int nodeIndex) {
+        return saved.stream().anyMatch(rig -> rig.holder() == nodeIndex);
     }
 
     /**
@@ -127,12 +143,12 @@ final class GltfAnimationReader {
      */
     Result restore(Loaded rig, SavedPart part, JsonObject primitive, MeshData base, long copy) {
         float[] origin = part.origin();
-        return bend(rig, part.at(), part.skin(), primitive, base, null, Matrix4f.identity(), part.clip(), copy,
+        return bend(rig, part.at(), part.skin(), primitive, base, null, part.clip(), copy,
                 new Vector3f(origin[0], origin[1], origin[2]));
     }
 
     private Result bend(Loaded loaded, int node, int skinIndex, JsonObject primitive, MeshData base,
-            Map<String, float[]> decoded, float[] transform, int clip, long copy, Vector3f origin) {
+            Map<String, float[]> decoded, int clip, long copy, Vector3f origin) {
         Rig rig = loaded.rig();
         if (node < 0 || node >= rig.nodes().size() || clip >= rig.clips().size()) {
             throw new IllegalArgumentException("The mesh names a node or a clip that is not there");
@@ -141,11 +157,10 @@ final class GltfAnimationReader {
         List<MorphTarget> targets = readTargets(primitive, base.vertexCount());
         MeshMotion motion = rig.clips().isEmpty() ? null
                 : new MeshMotion(rig, node, base, skin, targets, clip, origin, copy);
-        if (skin == null && targets.isEmpty()) {
-            return new Result(base, transform, motion);
-        }
-        MeshData rest = Deformer.deform(base, targets, skin, rig.pose(-1, 0), node, null);
-        return new Result(rest, skin == null ? transform : Matrix4f.identity(), motion);
+        Rig.Pose rest = rig.pose(-1, 0);
+        MeshData shown = skin == null && targets.isEmpty() ? base
+                : Deformer.deform(base, targets, skin, rest, node, null);
+        return new Result(shown, skin == null ? rest.matrices()[node] : Matrix4f.identity(), motion);
     }
 
     /** Whether a channel of some clip changes where the mesh is or what it looks like. */
@@ -226,7 +241,8 @@ final class GltfAnimationReader {
         for (int[] alias : aliases) {
             targeted[alias[0]] = alias[1];
         }
-        return new Loaded(new Rig(result, readClips(result, targeted, animations, allClips)), index);
+        return new Loaded(new Rig(result, readClips(result, targeted, animations, allClips)), index,
+                order.length == 0 ? -1 : parents[order[0]]);
     }
 
     /** The morph weights of the node, or else of its mesh, or else zero for every target. */

@@ -12,6 +12,7 @@ import com.simplerender.math.Vector3f;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 class ElementPickerTest {
@@ -30,7 +31,12 @@ class ElementPickerTest {
     }
 
     private ElementPicker picker(SceneObject... others) {
-        return new ElementPicker(view, List.of(others), cube, mesh, false);
+        return new ElementPicker(view, Stream.of(others).map(ElementPickerTest::placed).toList(), placed(cube), mesh,
+                false);
+    }
+
+    private static PlacedObject placed(SceneObject object) {
+        return new SceneTree(List.of(object)).place(object);
     }
 
     @Test
@@ -44,7 +50,7 @@ class ElementPickerTest {
         for (Kind kind : Kind.values()) {
             assertEquals(Set.of(), picker(wall).in(kind, 0, 0, 800, 600), "behind a wall");
         }
-        ElementPicker seeThrough = new ElementPicker(view, List.of(wall), cube, mesh, true);
+        ElementPicker seeThrough = new ElementPicker(view, List.of(placed(wall)), placed(cube), mesh, true);
         assertEquals(8, seeThrough.in(Kind.VERTEX, 0, 0, 800, 600).size());
     }
 
@@ -73,7 +79,7 @@ class ElementPickerTest {
         PolygonMesh sphere = PolygonMesh.of(PrimitiveMeshes.sphere(1));
         SceneObject object = SceneObject.mesh("sphere", sphere.toMeshData(), MaterialData.DEFAULT, null);
         ViewMapping far = seenFrom(new Vector3f(3, 40, 0));
-        Set<Integer> found = new ElementPicker(far, List.of(), object, sphere, false)
+        Set<Integer> found = new ElementPicker(far, List.of(), placed(object), sphere, false)
                 .in(Kind.FACE, 0, 0, 800, 600);
         for (int f = 0; f < sphere.faces().size(); f++) {
             float up = sphere.area(sphere.faces().get(f)).normalize().y();

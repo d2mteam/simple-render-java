@@ -31,7 +31,7 @@ import java.util.zip.CRC32;
  * What glTF has no place for, kept in the {@code extras} that every glTF object may have: the {@link Shape} of a
  * mesh, and all values and nodes of a material. Other programs ignore it.
  *
- * <p>Each entry has a checksum of the standard data it belongs to. If another program has changed that data but
+ * <p>Each of these has a checksum of the standard data it belongs to. If another program has changed that data but
  * kept the extras, they no longer fit, and are left out.
  */
 final class GltfExtras {
@@ -66,6 +66,22 @@ final class GltfExtras {
     }
 
     private GltfExtras() {
+    }
+
+    // ---- Nodes ------------------------------------------------------------------------------
+
+    /** Marks a node that only exists to slant the mesh of its parent, see {@link Slant}. */
+    static void markSlanted(JsonObject node) {
+        JsonObject content = new JsonObject();
+        content.addProperty("slanted", true);
+        JsonObject extras = new JsonObject();
+        extras.add(KEY, content);
+        node.add("extras", extras);
+    }
+
+    static boolean isSlanted(JsonObject node) {
+        return node.get("extras") instanceof JsonObject extras
+                && extras.get(KEY) instanceof JsonObject content && content.has("slanted");
     }
 
     // ---- Meshes -----------------------------------------------------------------------------

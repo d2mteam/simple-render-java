@@ -10,17 +10,23 @@ import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
 import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
+import com.simplerender.scene.SceneTree;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.BiConsumer;
 
 /**
- * Saves mesh objects as a {@code .glb} file (binary glTF 2.0). {@link GltfModelImporter} gives them back as they
- * were, with their polygons, control points and nodes; other programs get triangles and plain materials.
+ * Saves mesh objects as a {@code .glb} file (binary glTF 2.0), as a tree with the objects that they belong to.
+ * {@link GltfModelImporter} gives them back as they were, with their polygons, control points and nodes; other
+ * programs get triangles and plain materials.
  */
 public final class GltfModelExporter {
     /** Files with this generator were placed in the editor, see {@link GltfModelImporter}. */
@@ -30,28 +36,28 @@ public final class GltfModelExporter {
     final GltfMaterialWriter materials = new GltfMaterialWriter(file);
     private final Map<MeshData, JsonObject> attributes = new HashMap<>();
     private final Map<MeshData, Integer> indices = new HashMap<>();
+    private final Map<List<Object>, Integer> meshes = new HashMap<>(); // by mesh data and material
 
     GltfModelExporter() {
     }
 
-    /** Writes the meshes among {@code objects}. Blocks, so the editor calls it on a background thread. */
+    /**
+     * Writes the meshes among {@code objects}, whether they are visible or not. Blocks, so the editor calls it on a
+     * background thread.
+     */
     public static void export(List<SceneObject> objects, Path path) throws IOException {
         GltfModelExporter exporter = new GltfModelExporter();
         GltfAnimationWriter animations = new GltfAnimationWriter(exporter);
         List<Integer> animated = new ArrayList<>(); // numbers of the animation writer
-        JsonArray roots = new JsonArray();
         for (SceneObject object : objects) {
-            // glTF does not allow an empty mesh.
-            if (object.content() instanceof ObjectContent.Mesh content && content.mesh().indexBuffer().limit() > 0) {
-                if (content.motion() != null) {
-                    animated.add(animations.add(object, content, true, false)[0]);
-                } else {
-                    roots.add(exporter.addNode(object, content, exporter.addMesh(object.name(), content)));
-                }
+            if (hasTriangles(object) && object.motion() != null) {
+                animated.add(animations.add(object, (ObjectContent.Mesh) object.content(), true, false)[0]);
             }
         }
+        if (!exporter.addScene(objects, animations)) {
+            throw new IOException("There is no mesh to save");
+        }
         if (!animated.isEmpty()) {
-            animations.finish().forEach(roots::add);
             Saved saved = new Saved(animations.placedRigs(),
                     animated.stream().map(number -> animations.part(number, true)).toList());
             JsonObject content = new JsonObject();
@@ -60,47 +66,110 @@ public final class GltfModelExporter {
             extras.add(GltfExtras.KEY, content);
             exporter.file.root().add("extras", extras);
         }
-        if (roots.isEmpty()) {
-            throw new IOException("There is no mesh to save");
-        }
-        JsonObject scene = new JsonObject();
-        scene.add("nodes", roots);
-        exporter.file.add("scenes", scene);
-        exporter.file.root().addProperty("scene", 0);
         exporter.file.save(path);
     }
 
-    /** A node that shows the mesh with the number {@code mesh}, see {@link #addMesh}. Returns its number. */
-    int addNode(SceneObject object, ObjectContent.Mesh content, int mesh) {
+    /** glTF does not allow an empty mesh. */
+    static boolean hasTriangles(SceneObject object) {
+        return object.content() instanceof ObjectContent.Mesh content && content.mesh().indexBuffer().limit() > 0;
+    }
+
+    /**
+     * Writes the tree of the objects as nodes, without the branches that have no mesh, and finishes the animations.
+     *
+     * @param animations already has the objects that move
+     * @return whether there is anything to see
+     */
+    boolean addScene(List<SceneObject> objects, GltfAnimationWriter animations) {
+        SceneTree tree = new SceneTree(objects);
+        Set<Long> needed = new HashSet<>();
+        for (SceneObject object : objects) {
+            if (hasTriangles(object)) {
+                Optional<SceneObject> holder =
+                        object.motion() == null ? Optional.of(object) : tree.parent(object);
+                while (holder.isPresent() && needed.add(holder.get().id())) {
+                    holder = tree.parent(holder.get());
+                }
+            }
+        }
+        Map<Long, Integer> nodes = new HashMap<>(); // by object id
+        objects.stream().filter(object -> needed.contains(object.id()))
+                .forEach(object -> nodes.put(object.id(), addNode(object)));
+        JsonArray roots = new JsonArray();
+        BiConsumer<Long, Integer> place = (parent, node) -> {
+            if (nodes.containsKey(parent)) {
+                file.addChild(nodes.get(parent), node);
+            } else {
+                roots.add(node);
+            }
+        };
+        objects.stream().filter(object -> needed.contains(object.id()))
+                .forEach(object -> place.accept(object.parent(), nodes.get(object.id())));
+        animations.finish(place);
+        if (roots.isEmpty()) {
+            return false;
+        }
+        JsonObject scene = new JsonObject();
+        scene.add("nodes", roots);
+        file.add("scenes", scene);
+        file.root().addProperty("scene", 0);
+        return true;
+    }
+
+    /** A node for the object without what belongs to it. Returns its number. */
+    private int addNode(SceneObject object) {
+        JsonObject node = node(object.name(), object.transform().matrix());
+        int number = file.add("nodes", node);
+        if (hasTriangles(object) && object.motion() == null) {
+            ObjectContent.Mesh content = (ObjectContent.Mesh) object.content();
+            int mesh = addMesh(object.name(), content);
+            if (isIdentity(content.localMatrix())) {
+                node.addProperty("mesh", mesh);
+            } else {
+                file.addChild(number, addSlanted(object.name(), content.localMatrix(), mesh));
+            }
+        }
+        return number;
+    }
+
+    /** One or two nodes that put a mesh where the local matrix of an object says. */
+    private int addSlanted(String name, float[] matrix, int mesh) {
+        Slant slant = Slant.of(matrix);
+        JsonObject outer = node(name, slant.outer());
+        GltfExtras.markSlanted(outer);
+        int number = file.add("nodes", outer);
+        if (isIdentity(slant.inner())) {
+            outer.addProperty("mesh", mesh);
+        } else {
+            JsonObject inner = node(name, slant.inner());
+            GltfExtras.markSlanted(inner);
+            inner.addProperty("mesh", mesh);
+            file.addChild(number, file.add("nodes", inner));
+        }
+        return number;
+    }
+
+    private static JsonObject node(String name, float[] matrix) {
         JsonObject node = new JsonObject();
-        node.addProperty("name", object.name());
-        node.addProperty("mesh", mesh);
-        Vector3f scale = object.transform().scale();
-        boolean uneven = scale.x() != scale.y() || scale.y() != scale.z();
-        if (!uneven || Arrays.equals(content.localMatrix(), Matrix4f.identity())) {
-            node.add("matrix", matrix(object.modelMatrix()));
-            return file.add("nodes", node);
+        node.addProperty("name", name);
+        if (!isIdentity(matrix)) {
+            JsonArray numbers = new JsonArray();
+            for (float number : matrix) {
+                numbers.add(number);
+            }
+            node.add("matrix", numbers);
         }
-        // Stretching something that is already turned slants it, which one matrix must not do in glTF.
-        node.add("matrix", matrix(content.localMatrix()));
-        JsonArray children = new JsonArray();
-        children.add(file.add("nodes", node));
-        JsonObject parent = new JsonObject();
-        parent.add("matrix", matrix(object.transform().matrix()));
-        parent.add("children", children);
-        return file.add("nodes", parent);
+        return node;
     }
 
-    private static JsonArray matrix(float[] values) {
-        JsonArray array = new JsonArray();
-        for (float value : values) {
-            array.add(value);
-        }
-        return array;
+    private static boolean isIdentity(float[] matrix) {
+        return Arrays.equals(matrix, Matrix4f.identity());
     }
 
+    /** The glTF mesh of an object that keeps still; objects with the same mesh and material share it. */
     int addMesh(String name, ObjectContent.Mesh content) {
-        return addMesh(name, content.mesh(), primitive(content.mesh(), content.material()));
+        return meshes.computeIfAbsent(List.of(content.mesh(), content.material()),
+                key -> addMesh(name, content.mesh(), primitive(content.mesh(), content.material())));
     }
 
     /** The triangles of a mesh with their material, to which more may be added. */
@@ -160,8 +229,7 @@ public final class GltfModelExporter {
             Vector3f bitangent = new Vector3f(bitangents[from], bitangents[from + 1], bitangents[from + 2]);
             if (tangent.dot(tangent) == 0.0f) {
                 // glTF wants unit tangents, also where the texture gives the mesh no direction
-                Vector3f axis = Math.abs(normal.x()) < 0.9f ? new Vector3f(1, 0, 0) : new Vector3f(0, 1, 0);
-                tangent = axis.cross(normal).normalize();
+                tangent = normal.anyPerpendicular();
             }
             result[to] = tangent.x();
             result[to + 1] = tangent.y();

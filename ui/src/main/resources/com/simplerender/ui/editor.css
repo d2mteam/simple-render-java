@@ -58,10 +58,14 @@
 .number-field { -fx-alignment: center; -fx-cursor: h-resize; }
 .number-field:focused { -fx-cursor: text; }
 
-.list-view { -fx-background-color: #26282b; }
-.list-cell { -fx-padding: 2 6 2 6; }
-.list-cell:filled:selected { -fx-background-color: #34517a; }
-.list-cell:filled:selected .label { -fx-text-fill: white; }
+.tree-view { -fx-background-color: #26282b; }
+.tree-cell { -fx-padding: 2 6 2 2; -fx-indent: 14; }
+.tree-cell:hidden .label { -fx-opacity: 0.5; }
+.tree-cell:filled:selected { -fx-background-color: #34517a; }
+.tree-cell:filled:selected .label { -fx-text-fill: white; }
+.tree-cell:filled:selected .kind-badge { -fx-text-fill: #1e1f22; }
+.tree-cell:filled:selected > .tree-disclosure-node > .arrow { -fx-background-color: white; }
+.tree-cell:drop-target { -fx-background-color: #4b4030; -fx-border-color: #ffa21f; }
 
 .kind-badge {
     -fx-min-width: 18;
@@ -74,6 +78,7 @@
 .kind-mesh { -fx-background-color: #8fb3e8; }
 .kind-light { -fx-background-color: #f2cf6b; }
 .kind-emitter { -fx-background-color: #f08a65; }
+.kind-group { -fx-background-color: #a9adb3; }
 
 .visibility-toggle { -fx-background-color: transparent; -fx-padding: 0 4 0 4; -fx-text-fill: #d5d7da; }
 
