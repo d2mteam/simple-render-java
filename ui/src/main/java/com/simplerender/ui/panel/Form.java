@@ -133,25 +133,48 @@ final class Form<T> {
 
     /** A titled box; its rows go in the returned form. */
     Form<T> section(String title, boolean expanded) {
-        VBox content = new VBox();
-        content.getStyleClass().add("section-content");
-        TitledPane pane = new TitledPane(title, content);
-        pane.setExpanded(expanded);
-        pane.setAnimated(false);
+        TitledPane pane = pane(title, expanded);
         target.getChildren().add(pane);
-        return into(content);
+        return into((VBox) pane.getContent());
     }
 
-    /** Like {@link #section(String, boolean)}; the whole box is only shown while {@code shownIf} holds. */
-    Form<T> section(String title, boolean expanded, Predicate<T> shownIf) {
+    /** As {@link #section(Function, boolean, Predicate, Consumer)}, with a title that never changes. */
+    void section(String title, boolean expanded, Predicate<T> shownIf, Consumer<Form<T>> rows) {
+        section(value -> title, expanded, shownIf, rows);
+    }
+
+    /**
+     * A titled box that is only shown while {@code shownIf} holds. Its rows are made when they can be seen for the
+     * first time: JavaFX needs much longer to style them than for anything else that happens here.
+     *
+     * @param title for the present value
+     * @param rows  puts the rows into the form that it gets
+     */
+    void section(Function<T, String> title, boolean expanded, Predicate<T> shownIf, Consumer<Form<T>> rows) {
+        TitledPane pane = pane("", expanded);
+        boolean[] made = { false };
+        Runnable make = () -> {
+            if (!made[0] && pane.isExpanded() && pane.isVisible()) {
+                made[0] = true;
+                int first = refreshers.size();
+                rows.accept(into((VBox) pane.getContent()));
+                List.copyOf(refreshers.subList(first, refreshers.size())).forEach(Runnable::run);
+            }
+        };
+        pane.expandedProperty().addListener(observable -> make.run());
+        node(pane, value -> {
+            pane.setText(title.apply(value));
+            make.run();
+        }).showIf(shownIf);
+    }
+
+    private static TitledPane pane(String title, boolean expanded) {
         VBox content = new VBox();
         content.getStyleClass().add("section-content");
         TitledPane pane = new TitledPane(title, content);
         pane.setExpanded(expanded);
         pane.setAnimated(false);
-        target.getChildren().add(pane);
-        new Row(pane, value -> { }).showIf(shownIf);
-        return into(content);
+        return pane;
     }
 
     /** The same form with its rows going to another place. */

@@ -56,10 +56,11 @@ final class MaterialRows {
                 .showIf(m -> m.alphaMode() == MaterialData.AlphaMode.MASK);
         material.check("Double sided", MaterialData::doubleSided, (m, on) -> m.with(d -> d.doubleSided = on));
 
-        Form<MaterialData> textures = material.section("Textures", false, MaterialRows::plain);
-        for (TextureMap map : TextureMap.values()) {
-            new TextureEditor(textures, map, executor, status);
-        }
+        material.section("Textures", false, MaterialRows::plain, textures -> {
+            for (TextureMap map : TextureMap.values()) {
+                new TextureEditor(textures, map, executor, status);
+            }
+        });
     }
 
     /** Whether the material uses its plain values and textures (no node graph). */

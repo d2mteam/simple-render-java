@@ -21,7 +21,7 @@ app ──► ui ──► engine ──► render ──► core
 
 | Module | Nội dung chính | Được dùng |
 | --- | --- | --- |
-| `core` | `math` (`Vector3f`, `Matrix4f`, `Transform`, `Rotations`, `Ray`), `asset` (`MeshData`, `Shape`, `MaterialData`, `MaterialPreset`, `TextureData`, `ProceduralTexture`, `HdrImage`, `PrimitiveMeshes`), `asset.node` (`NodeGraph`, `ShaderNode`, `NodeType`, `MaterialNodes`), `asset.polygon` (`PolygonMesh`, `ModifiedMesh`, `MeshOperations`, `Bevel`, `LoopCut`, `MeshSelection`), `asset.spline` (`Spline`, `Interpolation`, `SplineOperations`), `animation` (`Rig`, `Clip`, `MeshMotion`, `Deformer`, `Armature`, `Binding`), `particle` (`EmitterSettings`, `ParticleSystem`), `scene` (`Scene`, `SceneObject`, `SceneTree`, `Light`, `Environment`, `Camera`, `Picker`, `ElementPicker`, `PostProcessSettings`, `Project`) | slf4j |
+| `core` | `math` (`Vector3f`, `Matrix4f`, `Transform`, `Rotations`, `Ray`, `Parallel`), `asset` (`MeshData`, `Shape`, `MaterialData`, `MaterialPreset`, `TextureData`, `ProceduralTexture`, `HdrImage`, `PrimitiveMeshes`), `asset.node` (`NodeGraph`, `ShaderNode`, `NodeType`, `MaterialNodes`), `asset.polygon` (`PolygonMesh`, `ModifiedMesh`, `MeshOperations`, `Bevel`, `LoopCut`, `MeshSelection`), `asset.spline` (`Spline`, `Interpolation`, `SplineOperations`), `animation` (`Rig`, `Clip`, `MeshMotion`, `Deformer`, `Armature`, `Binding`), `particle` (`EmitterSettings`, `ParticleSystem`), `scene` (`Scene`, `SceneObject`, `SceneTree`, `Light`, `Environment`, `Camera`, `Picker`, `ElementPicker`, `PostProcessSettings`, `Project`) | slf4j |
 | `render` | `Renderer` và các pass, `render.gl` (wrapper OpenGL mỏng), `render.nodes` (sinh GLSL từ node), shader GLSL | `core`, LWJGL |
 | `trace` | `PathTracer`, `TraceScene`, `Bvh`, `PathSampler`, `Bsdf`, `Denoiser`, `trace.nodes` (tính vật liệu node trên CPU) | `core` |
 | `engine` | `Engine`, `EngineHost`, `EngineConfig`, `CapturedImage` | `core`, `trace`; `render` chỉ là `implementation` nên UI không thấy |
@@ -88,13 +88,16 @@ giữa. Kính có ghi depth, vì DOF và overlay của Edit Mode cần biết n�
 | `render-thread` (của `Engine`) | Mọi lời gọi OpenGL | Đụng vào control JavaFX |
 | Thread nền của UI | Đọc và ghi file, sinh texture (`LatestRunner` chỉ giữ yêu cầu mới nhất) | Gọi OpenGL |
 | `path-tracer` và `path-tracer-N` | Vẽ ảnh path tracing từ một snapshot | Gọi OpenGL, đọc scene đang bị sửa |
+| `bone-weights` | Tính trước xương nào kéo đỉnh nào (`Binding`) | Như trên |
+| Pool chung của Java | Các phần của một vòng lặp dài trên đỉnh hoặc mặt (`Parallel.inParts`; ai gọi thì chờ tới khi xong) | Như trên |
 
 - **UI → engine:** các hàm `request...` ghi "mong muốn mới nhất" vào `AtomicReference`; render thread lấy ra ở đầu frame.
   `engine.capture(w, h)` trả về `CompletableFuture<CapturedImage>`, render một frame ở kích thước đó mà không làm mô phỏng
   chạy tiếp.
 - **Path tracing:** `engine.trace(...)` chụp snapshot ngay lúc được gọi rồi vẽ trên các thread riêng, nên viewport vẫn chạy.
   Huỷ `CompletableFuture` thì các thread đó dừng. Có bao nhiêu thread: số luồng của CPU trừ 1, hoặc trừ 2 khi có hơn 8.
-- **Scene:** mọi method của `Scene` đều `synchronized`; object bất biến nên dữ liệu trả ra dùng được ngay mà không cần khoá.
+- **Scene:** mọi method của `Scene` đều `synchronized`; object bất biến nên dữ liệu trả ra dùng được ngay mà không cần
+  khoá. Riêng `finalSnapshot()` (ảnh xuất ra, path tracing) có thể phải chờ trọng số xương, nên nó chờ trước khi khoá.
 - **Engine → UI:** `FrameView` chép pixel sang buffer riêng rồi gọi `Platform.runLater(...)`. Nếu JavaFX không theo kịp
   thì frame cũ bị bỏ, engine không bao giờ phải chờ UI. Camera của frame đi kèm, để overlay (icon đèn, khung chọn, trục)
   khớp với ảnh.
@@ -104,8 +107,8 @@ giữa. Kính có ghi depth, vì DOF và overlay của Edit Mode cần biết n�
 `GpuResourceCache` upload mesh và texture ở lần vẽ đầu tiên, theo identity của object CPU. Thứ gì không được vẽ trong
 khoảng 120 frame thì bị giải phóng; cần lại thì upload lại. Nhờ vậy kéo slider của texture tự sinh, mỗi bước tạo một
 `TextureData` mới, không làm đầy bộ nhớ GPU. Sampler dùng chung theo giá trị (`SamplerData` là record).
-Mesh có animation hoặc bị xương uốn là một `MeshData` mới ở mỗi tư thế, nhưng luôn mang cùng một `key()`, nên nó được ghi
-đè lên buffer cũ.
+Mỗi tư thế của một mesh có animation hay bị xương uốn, và mỗi bước rê chuột trong Edit Mode, là một `MeshData` mới. Các
+bản thay nhau liên tục như vậy mang cùng một `key()`, nên bản mới được ghi đè lên buffer của bản cũ.
 
 Những thứ khác cũng tự trả lại bộ nhớ:
 - Ảnh trung gian của các pass (`RenderTargetPool`) bị xoá ngay khi có một frame không cần tới, ví dụ khi tắt một hiệu
@@ -270,11 +273,12 @@ Package `animation` của `core` giữ animation của một file model, và u�
   lúc nghỉ. `SceneTree.cutOut` (xuất một phần của scene) giữ nguyên tư thế đang thấy cho mesh bị tách khỏi xương của nó.
 - **Trọng số** theo cách "bone heat" của Blender (Baran và Popović 2007): mỗi đỉnh nhận nhiệt từ xương gần nó nhất, càng
   gần càng mạnh, rồi nhiệt lan dọc theo bề mặt. Vì lan theo bề mặt nên tay không kéo theo phần hông ở ngay cạnh nó. Mỗi
-  xương là một hệ phương trình thưa, giải bằng conjugate gradient, các xương chạy song song; mỗi đỉnh giữ bốn xương mạnh
-  nhất.
-- **Trọng số là dữ liệu suy ra:** `Binding` tính chúng ở lần uốn đầu tiên, và tính lại khi mesh hoặc bộ xương lúc nghỉ
-  đổi; chúng không có trong undo và file dự án. Mất khoảng 0,1 giây với 10.000 đỉnh, 0,7 giây với 30.000 và vài giây với
-  100.000 (19 xương), trên thread nào hỏi trước, nên viewport đứng trong lúc đó.
+  xương là một hệ phương trình thưa, và các xương chạy song song. `HeatSurface` giải nó trên nhiều bề mặt thô dần cùng
+  lúc (multigrid), nên mesh mịn hơn không cần thêm vòng lặp. Mỗi đỉnh giữ bốn xương mạnh nhất.
+- **Trọng số là dữ liệu suy ra:** chúng không có trong undo và file dự án. `Binding` tính chúng ở nền ngay khi mesh được
+  gắn, và tính lại khi mesh hoặc bộ xương lúc nghỉ đổi: khoảng 0,03 giây với 11.000 đỉnh, 0,2 giây với 41.000 và nửa
+  giây với 157.000 (19 xương). Trong lúc đó `preview` cho viewport hình đã thấy trước đó, nên không có gì phải đứng lại;
+  còn `bend` (xuất ảnh, ghi GLB, *Apply pose*) chờ kết quả đúng.
 - So với trọng số do hoạ sĩ vẽ của hai model mẫu trong bộ Khronos (CesiumMan, Fox), đỉnh lệch trung bình 0,3 – 0,4 % kích
   thước model.
 
@@ -408,7 +412,9 @@ hình thì cần hình dạng thật, đó là `PolygonMesh` (package `asset.pol
 - **Chỉ chọn được thứ nhìn thấy:** `ElementPicker` tự vẽ vùng quanh chuột (hoặc khung chọn) thành một ảnh độ sâu nhỏ trên
   CPU, nên có kết quả ngay mà không phải chờ render thread. Vật liệu `BLEND` không che gì cả.
 - **Overlay:** vẽ sau hậu kỳ để bloom, DOF hay tone mapping không làm đổi màu nó. Shader so khoảng cách với depth của
-  scene để bỏ những gì bị che.
+  scene để bỏ những gì bị che. Vị trí các đỉnh nằm trong một buffer texture (`BufferTexture`), còn cạnh, điểm và mặt chỉ
+  có số của đỉnh, nên trong lúc rê chuột chỉ phải gửi lại vị trí. Cạnh ngắn hơn 10 pixel là đường một pixel chứ không
+  phải dải có viền: mesh dày có hàng trăm nghìn cạnh như vậy, và dải thì vừa chậm vừa che hết mesh.
 - **Modifier:** `ModifiedMesh` cũng là một `Shape`: nó giữ khối gốc (`base`, cũng là `cage()`), các trục phản chiếu và
   mức subdivision. `toMeshData()` phản chiếu trước (`Mirroring`), rồi chia nhỏ (`Subdivision`, Catmull-Clark trên mảng
   phẳng). Phép sửa nào cũng chỉ nhận và trả về `PolygonMesh`; `MeshEditor.withShape` đặt kết quả vào lại dưới các
@@ -418,8 +424,14 @@ hình thì cần hình dạng thật, đó là `PolygonMesh` (package `asset.pol
   một độ lớn cụ thể, mỗi lần rê chuột một lần. Với bevel, mỗi đỉnh mới là đỉnh cũ cộng một hướng nhân bề rộng, nên các mặt
   chỉ phải dựng lại khi số đoạn đổi. `BevelCorners` tìm đỉnh mới quanh từng đỉnh cũ, `BevelPatch` bo tròn chỗ nhiều cạnh
   gặp nhau.
-- **Tốc độ:** trong lúc rê chuột, mesh được tính lại nhiều nhất một lần cho mỗi frame hiện ra. Mỗi lần mất khoảng 3 ms với
-  2.000 mặt và 40 ms với 89.000 mặt; giới hạn là `MeshEditor.MAX_TRIANGLES`.
+- **Tốc độ:** trong lúc rê chuột, mesh được tính lại nhiều nhất một lần cho mỗi frame hiện ra. Các bản chỉ khác nhau ở
+  vị trí đỉnh dùng chung một `PolygonMesh.Topology` (các cạnh, và những góc nào chung normal), nên mỗi lần chỉ còn vị
+  trí, normal và tangent phải tính: khoảng 2 ms với 19.000 tam giác, 6 ms với 75.000 và 17 ms với 199.000. Lúc vào Edit
+  Mode, `prepare()` tính sẵn phần dùng chung đó ở nền. `Bevel`, `Inset` và `LoopCut` cũng đi tiếp từ kết quả của lần
+  trước. Mesh có modifier thì dựng lại cả phần được chia nhỏ: 12 ms với 65.000 tam giác được vẽ, 50 – 75 ms với 258.000.
+  Giới hạn là `ModifiedMesh.MAX_TRIANGLES`.
+- **Vùng chọn** là một `ElementSet`, mỗi phần tử một bit. `Set.copyOf` của Java thì phải dò qua cả dãy khi các số liền
+  nhau, mất gần một giây cho mỗi frame với 100.000 đỉnh.
 
 ### Đường cong và mảng mặt cong
 
@@ -477,6 +489,11 @@ G / R / S), và hỏi `EditorMode` là OBJECT, EDIT hay POSE. `MeshTools` và `B
 - **Thêm kiểu nội suy:** thêm một hằng vào `Interpolation` và một nhánh tính trọng số trong `weights()`; nó tự có trong ô
   *Interpolation*, cho cả đường cong lẫn mảng.
 - **Thêm khung xương có sẵn:** thêm một hàm vào `PrimitiveArmatures` và một dòng trong `AddMenu`.
+- **Thêm dòng vào bảng thuộc tính:** thêm nó vào class `...Rows` tương ứng trong `ui/panel`. JavaFX mất nhiều thời gian
+  để tạo control hơn hẳn so với đổi giá trị của chúng, nên `ObjectProperties` giữ bốn bộ dòng dùng gần nhất và điền lại
+  chúng cho object khác cùng loại. Vì vậy một dòng không được tự nhớ gì về object đang hiện, mà phải đọc từ giá trị nó
+  nhận được. Mục ít dùng thì tạo bằng `Form.section(tiêu đề, mở sẵn, khi nào hiện, dòng)`: các dòng chỉ được tạo khi mục
+  mở ra.
 - **Thêm loại object:** thêm một record vào `ObjectContent` (sealed), xử lý nó trong `Scene.snapshot()`, renderer,
   `ProjectFile`, cây object và bảng thuộc tính; trình biên dịch chỉ ra mọi `switch` còn thiếu.
 

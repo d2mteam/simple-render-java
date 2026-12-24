@@ -24,8 +24,8 @@ public final class GpuMesh implements AutoCloseable {
     private final int vertexArray;
     private final int vertexBuffer;
     private final int indexBuffer;
-    private final int indexCount;
     private final long bytes;
+    private int indexCount;
     private MeshData loaded;
 
     public GpuMesh(MeshData mesh) {
@@ -56,22 +56,25 @@ public final class GpuMesh implements AutoCloseable {
         GL30.glBindVertexArray(0);
     }
 
-    /**
-     * Writes the vertices of another pose of the mesh over the old ones; nothing to do if they are there already.
-     *
-     * @param mesh with the same {@link MeshData#key()} as the one this was made from
-     */
+    /** Writes another mesh over the old one; nothing to do if it is there already. */
     public void update(MeshData mesh) {
         if (mesh == loaded) {
             return;
         }
-        loaded = mesh;
+        // New stores, usually of the same size: then the driver need not wait for draws that still read the old ones.
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vertexBuffer);
-        // A new store of the same size, so that the driver does not wait for draws that still read the old one.
         GL15.glBufferData(GL15.GL_ARRAY_BUFFER, mesh.interleaved(), GL15.GL_STREAM_DRAW);
+        if (!mesh.hasIndicesOf(loaded)) {
+            int[] indices = mesh.indices();
+            indexCount = indices.length;
+            GL30.glBindVertexArray(vertexArray); // which remembers the index buffer
+            GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, indices, GL15.GL_STREAM_DRAW);
+            GL30.glBindVertexArray(0);
+        }
+        loaded = mesh;
     }
 
-    /** GPU memory used. */
+    /** GPU memory used when this was made. */
     public long bytes() {
         return bytes;
     }

@@ -6,9 +6,7 @@ import com.simplerender.render.gl.RenderTargetPool;
 import com.simplerender.render.gl.ShaderProgram;
 import com.simplerender.scene.CameraSnapshot;
 import com.simplerender.scene.SceneSnapshot.MeshItem;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import org.lwjgl.opengl.GL11;
 
 /**
@@ -109,34 +107,40 @@ final class Refraction implements AutoCloseable {
         solids.endFrame();
     }
 
-    /** Whether every edge is shared by two (or four, ...) triangles; vertices at one place count as one. */
-    private static boolean isClosed(MeshData mesh) {
+    /**
+     * Whether every edge is shared by two (or four, ...) triangles; vertices at one place count as one. To find out
+     * quickly, every edge gets a number that looks random. In the xor of all of them, those of shared edges cancel
+     * each other out.
+     */
+    static boolean isClosed(MeshData mesh) {
         float[] positions = mesh.positions();
         float grid = Math.max(mesh.boundsRadius(), 1e-6f) * 1e-5f;
-        Map<List<Integer>, Integer> places = new HashMap<>();
-        int[] place = new int[positions.length / 3];
-        for (int i = 0; i < place.length; i++) {
-            List<Integer> at = List.of(Math.round(positions[i * 3] / grid), Math.round(positions[i * 3 + 1] / grid),
-                    Math.round(positions[i * 3 + 2] / grid));
-            place[i] = places.computeIfAbsent(at, key -> places.size());
+        long[] places = new long[positions.length / 3];
+        for (int i = 0; i < places.length; i++) {
+            long x = scrambled(Math.round(positions[i * 3] / grid));
+            long y = scrambled(x + Math.round(positions[i * 3 + 1] / grid));
+            places[i] = scrambled(y + Math.round(positions[i * 3 + 2] / grid));
         }
         int[] indices = mesh.indices();
-        Map<Long, Integer> edges = new HashMap<>();
+        long unshared = 0;
+        boolean hasArea = false;
         for (int i = 0; i + 2 < indices.length; i += 3) {
-            int a = place[indices[i]];
-            int b = place[indices[i + 1]];
-            int c = place[indices[i + 2]];
+            long a = places[indices[i]];
+            long b = places[indices[i + 1]];
+            long c = places[indices[i + 2]];
             if (a != b && b != c && c != a) {
-                for (long edge : new long[] { edge(a, b), edge(b, c), edge(c, a) }) {
-                    edges.merge(edge, 1, Integer::sum);
-                }
+                unshared ^= scrambled(a + b) ^ scrambled(b + c) ^ scrambled(c + a);
+                hasArea = true;
             }
         }
-        return !edges.isEmpty() && edges.values().stream().allMatch(count -> count % 2 == 0);
+        return hasArea && unshared == 0;
     }
 
-    private static long edge(int a, int b) {
-        return (long) Math.min(a, b) << 32 | Math.max(a, b);
+    /** Another number for each number, without any visible order (SplitMix64). */
+    private static long scrambled(long number) {
+        long x = (number ^ number >>> 30) * 0xBF58476D1CE4E5B9L;
+        x = (x ^ x >>> 27) * 0x94D049BB133111EBL;
+        return x ^ x >>> 31;
     }
 
     @Override

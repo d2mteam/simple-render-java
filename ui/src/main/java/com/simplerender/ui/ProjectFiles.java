@@ -5,6 +5,7 @@ import com.simplerender.scene.DefaultScene;
 import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.Project;
 import com.simplerender.scene.Scene;
+import com.simplerender.scene.SceneTree;
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.viewport.Viewport;
 import com.simplerender.ui.widget.SaveDialog;
@@ -147,7 +148,10 @@ final class ProjectFiles {
         CompletableFuture<Void> done = new CompletableFuture<>();
         CompletableFuture.supplyAsync(() -> {
             try {
-                return ProjectFile.load(path);
+                Project project = ProjectFile.load(path);
+                // Bends what is bound to posed bones: the first time takes a moment, which is not lost in here.
+                new SceneTree(project.objects()).placed().forEach(object -> object.shownAt(0));
+                return project;
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }

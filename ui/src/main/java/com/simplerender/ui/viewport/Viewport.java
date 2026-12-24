@@ -244,7 +244,7 @@ public final class Viewport {
         SceneTree tree = document.tree();
         double time = scene.animationTime();
         return tree.topmost(objects).stream().flatMap(top -> tree.branch(top).stream())
-                .map(object -> tree.place(object).shownAt(time)).toList();
+                .map(object -> tree.place(object).previewAt(time)).toList();
     }
 
     // ---- Edit Mode and Pose Mode ------------------------------------------------------------

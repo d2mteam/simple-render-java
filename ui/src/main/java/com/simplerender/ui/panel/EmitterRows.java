@@ -45,7 +45,12 @@ final class EmitterRows {
         emission.slider("Spread angle", 0, 180, EmitterSettings::spreadDegrees,
                 (s, v) -> s.with(d -> d.spreadDegrees = (float) v));
 
-        Form<EmitterSettings> motion = focus(object.section("Motion", false));
+        object.section("Motion", false, value -> true, rows -> addMotion(focus(rows)));
+        object.section("Appearance", false, value -> true, rows -> addAppearance(focus(rows)));
+        object.section("Floor", false, value -> true, rows -> addFloor(focus(rows)));
+    }
+
+    private static void addMotion(Form<EmitterSettings> motion) {
         motion.number("Speed", 0.02, 0, 1000, 2, EmitterSettings::speed, (s, v) -> s.with(d -> d.speed = (float) v));
         motion.slider("Speed variation", 0, 1, EmitterSettings::speedRandomness,
                 (s, v) -> s.with(d -> d.speedRandomness = (float) v));
@@ -55,8 +60,9 @@ final class EmitterRows {
         motion.number("Drag", 0.01, 0, 100, 2, EmitterSettings::drag, (s, v) -> s.with(d -> d.drag = (float) v));
         motion.number("Turbulence", 0.02, 0, 100, 2, EmitterSettings::turbulence,
                 (s, v) -> s.with(d -> d.turbulence = (float) v));
+    }
 
-        Form<EmitterSettings> look = focus(object.section("Appearance", false));
+    private static void addAppearance(Form<EmitterSettings> look) {
         look.number("Start size", 0.005, 0, 1000, 3, EmitterSettings::startSize,
                 (s, v) -> s.with(d -> d.startSize = (float) v));
         look.number("End size", 0.005, 0, 1000, 3, EmitterSettings::endSize,
@@ -70,8 +76,9 @@ final class EmitterRows {
                 (s, v) -> s.with(d -> d.brightness = (float) v));
         look.choice("Look", List.of(Look.values()), EmitterSettings::look, (s, v) -> s.with(d -> d.look = v));
         look.choice("Blend", List.of(Blend.values()), EmitterSettings::blend, (s, v) -> s.with(d -> d.blend = v));
+    }
 
-        Form<EmitterSettings> floor = focus(object.section("Floor", false));
+    private static void addFloor(Form<EmitterSettings> floor) {
         floor.check("Collide with floor", EmitterSettings::floorCollision,
                 (s, on) -> s.with(d -> d.floorCollision = on));
         floor.number("Floor height", 0.02, -10000, 10000, 2, EmitterSettings::floorHeight,

@@ -53,7 +53,9 @@ public record Face(int[] vertices, float[] uvs, boolean[] sharp) {
 
     /** The same face with other vertices: {@code renumbered} gets the old number and returns the new one. */
     public Face withVertices(IntUnaryOperator renumbered) {
-        return new Face(Arrays.stream(vertices).map(renumbered).toArray(), uvs, sharp);
+        int[] others = new int[vertices.length];
+        Arrays.setAll(others, corner -> renumbered.applyAsInt(vertices[corner]));
+        return new Face(others, uvs, sharp);
     }
 
     /** The same face seen from behind. */

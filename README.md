@@ -275,7 +275,8 @@ Tạo dáng (Ctrl + **Tab**, Pose Mode):
 Trong lúc dựng xương hay sửa hình của mesh, mesh hiện ở tư thế ban đầu; thoát ra thì tư thế đã đặt trở lại.
 
 Editor tự tính xương nào kéo đỉnh nào: xương ở gần kéo nhiều, và chỗ hai xương gặp nhau thì chuyển dần. Nó tự tính lại
-khi bạn sửa hình của mesh hay dời khớp. Mục *Bones* ở tab *Object* của mesh có thêm:
+khi bạn sửa hình của mesh hay dời khớp; với mesh trên 100.000 đỉnh, việc đó mất khoảng nửa giây ở nền, và mesh giữ hình
+cũ cho tới lúc xong. Mục *Bones* ở tab *Object* của mesh có thêm:
 
 - *Follows*: theo mọi xương ở gần, chỉ theo một xương (cho vật cứng như mũ hay kiếm), hoặc không theo xương nào;
 - **Renew weights**: tính lại, sau khi bạn đã dời cả mesh hoặc cả bộ xương đi chỗ khác;
@@ -287,7 +288,6 @@ Giới hạn hiện tại:
   xương quanh trục của chính nó.
 - Model có xương sẵn trong file thì vẫn dùng xương của nó. Muốn gắn mesh đó vào bộ xương tự dựng thì bấm
   **Convert to mesh** ở mục *Animation* trước.
-- Mesh khoảng 100.000 đỉnh làm editor đứng vài giây ở lần tạo dáng đầu tiên.
 - Đèn, nguồn hạt và nhóm nằm trong bộ xương thì đi theo cả bộ xương, không theo từng xương.
 - Xoá bộ xương thì các mesh của nó cũng bị xoá, như với mọi object cha.
 

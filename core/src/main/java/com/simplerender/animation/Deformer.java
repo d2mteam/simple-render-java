@@ -2,14 +2,11 @@ package com.simplerender.animation;
 
 import com.simplerender.asset.MeshData;
 import com.simplerender.math.Matrix4f;
+import com.simplerender.math.Parallel;
 import java.util.List;
-import java.util.stream.IntStream;
 
 /** Bends a mesh on the CPU: first the morph targets are added, then the skin. */
 public final class Deformer {
-    /** Vertices that one thread bends at a time; smaller meshes are not worth splitting. */
-    private static final int CHUNK = 4096;
-
     private Deformer() {
     }
 
@@ -32,10 +29,8 @@ public final class Deformer {
             for (int j = 0; j < joints.length; j++) {
                 joints[j] = Matrix4f.multiply(pose.matrices()[skin.joints()[j]], skin.inverseBind()[j]);
             }
-            int count = base.vertexCount();
-            IntStream chunks = IntStream.range(0, (count + CHUNK - 1) / CHUNK);
-            (count > CHUNK ? chunks.parallel() : chunks).forEach(chunk -> bend(skin, joints,
-                    chunk * CHUNK, Math.min(count, (chunk + 1) * CHUNK), positions, normals, tangents, bitangents));
+            Parallel.inParts(base.vertexCount(),
+                    (from, to) -> bend(skin, joints, from, to, positions, normals, tangents, bitangents));
         }
         return base.deformed(positions, normals, tangents, bitangents, key);
     }

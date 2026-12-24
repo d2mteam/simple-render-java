@@ -1,14 +1,14 @@
 package com.simplerender.ui.panel;
 
-import com.simplerender.animation.Bone;
 import com.simplerender.animation.Rig;
 import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.widget.StatusBar;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.Executor;
+import javafx.application.Platform;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -18,22 +18,65 @@ import javafx.scene.layout.VBox;
  * The "Object" tab: name, visibility, position, rotation and scale of the active object in what it belongs to, and
  * whatever its content has (curve, material, light, emitter or bones).
  *
- * <p>The rows are made once for each object and kept up to date with {@link Form#refresh}; they
- * are made again only when another object, or an object of another kind, becomes active.
+ * <p>Making the rows takes JavaFX much longer than filling them. So the last few are kept, and only {@link
+ * Form#refresh filled again} for the next object that needs the same.
  */
 final class ObjectProperties {
+    private static final int KEPT = 4;
+
     private final Document document;
     private final Executor executor;
     private final StatusBar status;
     private final Runnable openNodes;
     private final Label info = new Label();
-    private final ScrollPane scroll = new ScrollPane();
+    private final VBox all = new VBox(); // the content of the rows; only one of them is visible
+    private final ScrollPane scroll = new ScrollPane(all);
     private final VBox root = new VBox(info, scroll);
-    private Form<SceneObject> form;
-    private long shownId = -1;
-    private Class<?> shownKind;
-    private Rig shownRig; // null if nothing in the object is animated
-    private List<String> shownBones; // the names of those that the object can follow
+    private final List<Rows> kept = new ArrayList<>(); // those shown last come first
+
+    /** The rows for an object, and what they were made for. */
+    private final class Rows {
+        private long shownId;
+        private final VBox content = new VBox();
+        private final Form<SceneObject> form = new Form<>(content, () -> document.find(shownId).orElse(null),
+                document::change, document::commit);
+        private final Class<?> kind;
+        private final Rig rig;            // null if nothing in the object is animated
+        private final List<String> bones; // those that the object can follow
+        private int jobs; // in the background; what they make is for the object that was shown when they started
+
+        Rows(SceneObject object) {
+            shownId = object.id();
+            kind = object.content().getClass();
+            rig = rig(object);
+            bones = boneNames(object);
+            content.getStyleClass().add("properties");
+        }
+
+        boolean fit(SceneObject object) {
+            return (object.id() == shownId || jobs == 0) && object.content().getClass() == kind
+                    && rig(object) == rig && boneNames(object).equals(bones);
+        }
+
+        void show(SceneObject object) {
+            if (object.id() != shownId && content.isFocusWithin()) {
+                root.requestFocus(); // what is being typed is for the old object, which gets it now
+            }
+            shownId = object.id();
+            form.refresh();
+        }
+
+        void execute(Runnable job) {
+            jobs++;
+            executor.execute(() -> {
+                try {
+                    job.run();
+                } finally {
+                    Platform.runLater(() -> jobs--); // after the results, which come in the same way
+                }
+            });
+        }
+    }
 
     ObjectProperties(Document document, Executor executor, StatusBar status, Runnable openNodes) {
         this.document = document;
@@ -54,38 +97,34 @@ final class ObjectProperties {
     /** Call after anything in the document changed. */
     void refresh() {
         List<SceneObject> selected = document.selection();
-        Optional<SceneObject> active = document.active();
-        if (active.isEmpty()) {
-            form = null;
-            shownId = -1;
-            scroll.setContent(null);
-            info.setText("Nothing is selected. Click an object in the view or in the list.");
-            return;
-        }
-        info.setText(selected.size() > 1
-                ? selected.size() + " objects selected. Changes here only affect \"" + active.get().name() + "\"."
-                : "");
+        SceneObject active = document.active().orElse(null);
+        info.setText(active == null ? "Nothing is selected. Click an object in the view or in the list."
+                : selected.size() == 1 ? ""
+                : selected.size() + " objects selected. Changes here only affect \"" + active.name() + "\".");
         info.setManaged(!info.getText().isEmpty());
         info.setVisible(info.isManaged());
-        SceneObject object = active.get();
-        if (object.id() != shownId || object.content().getClass() != shownKind || rig(object) != shownRig
-                || !boneNames(object).equals(shownBones)) {
-            build(object);
-        } else {
-            form.refresh();
+        Rows rows = active == null ? null
+                : kept.stream().filter(r -> r.fit(active)).findFirst().orElseGet(() -> build(active));
+        for (Node content : all.getChildren()) {
+            boolean shown = rows != null && content == rows.content;
+            content.setVisible(shown);
+            content.setManaged(shown);
+        }
+        if (rows != null) {
+            rows.show(active);
+            kept.remove(rows);
+            kept.addFirst(rows);
         }
     }
 
-    private void build(SceneObject object) {
-        long id = object.id();
-        shownId = id;
-        shownKind = object.content().getClass();
-        shownRig = rig(object);
-        shownBones = boneNames(object);
-        VBox content = new VBox();
-        content.getStyleClass().add("properties");
-        form = new Form<>(content, () -> document.find(id).orElse(null), document::change, document::commit);
-
+    private Rows build(SceneObject object) {
+        Rows made = new Rows(object);
+        kept.addFirst(made);
+        all.getChildren().add(made.content);
+        if (kept.size() > KEPT) {
+            all.getChildren().remove(kept.removeLast().content);
+        }
+        Form<SceneObject> form = made.form;
         Form<SceneObject> basics = form.section("Object", true);
         basics.text("Name", SceneObject::name, SceneObject::withName);
         basics.check("Visible", SceneObject::visible, SceneObject::withVisible);
@@ -102,29 +141,28 @@ final class ObjectProperties {
         transform.vector("Scale", 0.01, 3, o -> o.transform().scale(),
                 (o, v) -> o.withTransform(o.transform().withScale(v)));
 
-        if (shownRig != null) {
-            AnimationRows.addTo(form, document, shownRig);
+        if (made.rig != null) {
+            AnimationRows.addTo(form, document, made.rig);
         }
-        if (!shownBones.isEmpty()) {
+        if (!made.bones.isEmpty()) {
             BoneRows.addTo(form, document, BoneRows.bones(document.tree(), object));
         }
         switch (object.content()) {
             case ObjectContent.Mesh mesh -> {
                 SplineRows.addTo(form);
                 ModifierRows.addTo(form);
-                MaterialRows.addTo(form, executor, status, openNodes);
+                MaterialRows.addTo(form, made::execute, status, openNodes);
             }
             case ObjectContent.Lamp lamp -> LightRows.addTo(form);
             case ObjectContent.Emitter emitter -> EmitterRows.addTo(form);
             case ObjectContent.Bones bones -> BoneRows.addHelp(form);
             case ObjectContent.Empty empty -> { }
         }
-        scroll.setContent(content);
-        form.refresh();
+        return made;
     }
 
     private List<String> boneNames(SceneObject object) {
-        return BoneRows.bones(document.tree(), object).stream().map(Bone::name).toList();
+        return BoneRows.bones(document.tree(), object).stream().map(bone -> bone.id() + " " + bone.name()).toList();
     }
 
     /** The rig of the first animated mesh in what belongs to the object. */

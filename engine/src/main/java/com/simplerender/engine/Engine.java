@@ -165,7 +165,7 @@ public final class Engine {
     public CompletableFuture<CapturedImage> trace(int width, int height, TraceSettings settings,
             DoubleConsumer progress) {
         checkPictureSize(width, height);
-        SceneSnapshot snapshot = scene.snapshot().withoutEditOverlay();
+        SceneSnapshot snapshot = scene.finalSnapshot().withoutEditOverlay();
         CompletableFuture<CapturedImage> result = new CompletableFuture<>();
         Thread thread = new Thread(() -> {
             try {
@@ -223,7 +223,7 @@ public final class Engine {
                 renderer.render(snapshot,
                         (pixels, width, height) -> host.onFrame(pixels, width, height, snapshot.camera()));
                 if (!requestedCaptures.isEmpty()) {
-                    renderCaptures(renderer, snapshot);
+                    renderCaptures(renderer);
                     previousFrameStart = System.nanoTime(); // the simulation does not notice the pause
                 }
 
@@ -247,7 +247,7 @@ public final class Engine {
             }
             if (finished && config.exportFile() != null) {
                 if (tracedExport == null) {
-                    export(renderer, scene.snapshot());
+                    export(renderer);
                 } else {
                     save(tracedExport.join());
                 }
@@ -280,9 +280,9 @@ public final class Engine {
     }
 
     /** Renders the scene once more at {@link #EXPORT_WIDTH} x {@link #EXPORT_HEIGHT} and saves it. */
-    private void export(Renderer renderer, SceneSnapshot snapshot) throws IOException {
+    private void export(Renderer renderer) throws IOException {
         CompletableFuture<CapturedImage> picture = capture(EXPORT_WIDTH, EXPORT_HEIGHT);
-        renderCaptures(renderer, snapshot);
+        renderCaptures(renderer);
         save(picture.join());
     }
 
@@ -302,8 +302,8 @@ public final class Engine {
         logger.info("Saved {}", config.exportFile());
     }
 
-    private void renderCaptures(Renderer renderer, SceneSnapshot snapshot) {
-        SceneSnapshot plain = snapshot.withoutEditOverlay();
+    private void renderCaptures(Renderer renderer) {
+        SceneSnapshot plain = scene.finalSnapshot().withoutEditOverlay();
         Capture capture;
         while ((capture = requestedCaptures.poll()) != null) {
             CompletableFuture<CapturedImage> result = capture.result();

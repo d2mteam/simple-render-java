@@ -117,6 +117,7 @@ final class MeshEditor {
             status.show(wanted.name() + " cannot be seen, so its shape cannot be edited");
         } else {
             show(wanted);
+            mesh.prepare();
             status.show("Editing " + wanted.name());
         }
     }
@@ -360,16 +361,20 @@ final class MeshEditor {
     /** One undo step, or if there is no result, only a message that says why. */
     private void change(String name, Optional<? extends Edited<?>> result, String whyNot) {
         if (result.isPresent()) {
-            document.change(withShape(object, result.get()));
+            document.change(withShape(object, result.get(), null));
             document.commit(name);
         }
         status.show(result.isPresent() ? name : whyNot);
     }
 
-    /** An object with another shape. {@link #documentChanged} takes over the selection once it is in the document. */
-    private SceneObject withShape(SceneObject original, Edited<?> edited) {
+    /**
+     * An object with another shape. {@link #documentChanged} takes over the selection once it is in the document.
+     *
+     * @param key see {@link MeshData#key}
+     */
+    private SceneObject withShape(SceneObject original, Edited<?> edited, Object key) {
         Edited<?> version = keepingModifiers(original, edited);
-        MeshData data = version.shape().toMeshData();
+        MeshData data = version.shape().toMeshData().withKey(key);
         versions.put(data, version);
         return original.withContent(((ObjectContent.Mesh) original.content()).withMesh(data));
     }
@@ -399,7 +404,7 @@ final class MeshEditor {
                             : "Select points on one open side of the patch to make it larger");
             return Optional.empty();
         }
-        document.change(withShape(object, result.get()));
+        document.change(withShape(object, result.get(), null));
         return Optional.of(target(before));
     }
 
@@ -423,7 +428,7 @@ final class MeshEditor {
             status.show("Select faces to duplicate them");
             return Optional.empty();
         }
-        document.change(withShape(object, result.get()));
+        document.change(withShape(object, result.get(), null));
         return Optional.of(target(before));
     }
 
@@ -459,10 +464,11 @@ final class MeshEditor {
         }
         SceneObject original = object;
         Kind kind = selection.kind();
+        Object key = new Object();
         return Optional.of(new MeshTarget(original, placed.modelMatrix(), shape,
                 new MeshSelection(Kind.EDGE, Set.of(edge.getAsInt())),
                 cut -> withShape(original, kind != Kind.VERTEX ? cut
-                        : new Edited<>(cut.shape(), cut.selection().to(kind, (PolygonMesh) cut.shape())))));
+                        : new Edited<>(cut.shape(), cut.selection().to(kind, (PolygonMesh) cut.shape())), key)));
     }
 
     /**
@@ -472,8 +478,9 @@ final class MeshEditor {
      * @param original what to go back to if the change is cancelled
      */
     private MeshTarget target(SceneObject original) {
+        Object key = new Object(); // of all versions while the mouse moves
         return new MeshTarget(original, placed.modelMatrix(), shape, selection,
-                edited -> withShape(original, edited));
+                edited -> withShape(original, edited, key));
     }
 
     // ---- Texts ------------------------------------------------------------------------------

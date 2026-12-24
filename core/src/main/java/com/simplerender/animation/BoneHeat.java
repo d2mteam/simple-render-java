@@ -3,6 +3,7 @@ package com.simplerender.animation;
 import com.simplerender.asset.MeshData;
 import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,15 +20,15 @@ final class BoneHeat {
     static final int BONES_PER_VERTEX = 4;
     /** Bones that do less than this are left out. */
     private static final float SMALLEST_WEIGHT = 0.01f;
-    private static final int MAX_STEPS = 1000;
+    /** Bones that are only this much farther away than the closest one count as just as close. */
+    private static final double JUST_AS_CLOSE = 1.0001;
 
     // The surface. Vertices that only differ in their normal or their place on a texture are one point.
     private final int[] pointOf; // for each vertex of the mesh
     private final int pointCount;
     private final double[] places;
     private final int[] edges; // {from, to} of each side of each triangle
-    private final double[] conduction; // of each edge
-    private final double[] sum; // of the conduction around each point
+    private final float[] conduction; // of each edge
     private final double[] area; // around each point
     private final double[] normals;
     // The result, for each point
@@ -35,14 +36,14 @@ final class BoneHeat {
     private final float[] weights;
 
     private BoneHeat(MeshData mesh, float[] toArmature) {
+        int[] indices = mesh.indices();
         float[] positions = mesh.positions();
         pointOf = new int[mesh.vertexCount()];
+        Arrays.fill(pointOf, -1);
         Map<Vector3f, Integer> points = new HashMap<>();
-        for (int v = 0; v < pointOf.length; v++) {
-            // Adding zero makes -0 the same as 0.
-            pointOf[v] = points.computeIfAbsent(new Vector3f(positions[v * 3] + 0.0f, positions[v * 3 + 1] + 0.0f,
-                    positions[v * 3 + 2] + 0.0f), place -> points.size());
-        }
+        // In the order of the triangles, so that neighbours are close to each other in memory, too.
+        IntStream.concat(IntStream.of(indices), IntStream.range(0, pointOf.length)).filter(v -> pointOf[v] < 0)
+                .forEach(v -> pointOf[v] = points.computeIfAbsent(place(positions, v), place -> points.size()));
         pointCount = points.size();
         places = new double[pointCount * 3];
         points.forEach((place, i) -> {
@@ -51,18 +52,21 @@ final class BoneHeat {
             places[i * 3 + 1] = p.y();
             places[i * 3 + 2] = p.z();
         });
-        int[] indices = mesh.indices();
         edges = new int[indices.length * 2];
-        conduction = new double[indices.length];
-        sum = new double[pointCount];
+        conduction = new float[indices.length];
         area = new double[pointCount];
         normals = new double[pointCount * 3];
+        int side = Matrix4f.isMirroring(toArmature) ? -1 : 1;
         for (int i = 0; i < indices.length; i += 3) {
-            addTriangle(i, pointOf[indices[i]], pointOf[indices[i + 1]], pointOf[indices[i + 2]],
-                    Matrix4f.isMirroring(toArmature) ? -1 : 1);
+            addTriangle(i, pointOf[indices[i]], pointOf[indices[i + 1]], pointOf[indices[i + 2]], side);
         }
         bones = new int[pointCount * BONES_PER_VERTEX];
         weights = new float[pointCount * BONES_PER_VERTEX];
+    }
+
+    private static Vector3f place(float[] positions, int vertex) {
+        return new Vector3f(positions[vertex * 3] + 0.0f, positions[vertex * 3 + 1] + 0.0f,
+                positions[vertex * 3 + 2] + 0.0f); // adding zero makes -0 the same as 0
     }
 
     /**
@@ -108,9 +112,7 @@ final class BoneHeat {
     private void addEdge(int at, int from, int to, double cosine, double sine) {
         edges[at * 2] = from;
         edges[at * 2 + 1] = to;
-        conduction[at] = sine > 0 ? 0.5 * Math.clamp(cosine / sine, 0, 100) : 0;
-        sum[from] += conduction[at];
-        sum[to] += conduction[at];
+        conduction[at] = sine > 0 ? (float) (0.5 * Math.clamp(cosine / sine, 0, 100)) : 0;
     }
 
     private double[] between(int from, int to) {
@@ -119,45 +121,40 @@ final class BoneHeat {
     }
 
     private static double dot(double[] a, double[] b) {
-        double sum = 0;
-        for (int i = 0; i < a.length; i++) {
-            sum += a[i] * b[i];
-        }
-        return sum;
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     }
 
     // ---- Heat -------------------------------------------------------------------------------
 
+    /** The closest bones hold a point at their warmth, more strongly the closer they are; if several, they share. */
     private void spread(List<Bone> all) {
-        // How warm the closest bones make each point: they share the heat, which is stronger close to a bone.
-        double[] strength = new double[pointCount];
-        double[][] shares = new double[all.size()][];
-        double[][] distances = new double[all.size()][pointCount];
         double tiny = 1e-4 * size();
-        IntStream.range(0, all.size()).parallel().forEach(b -> {
-            for (int i = 0; i < pointCount; i++) {
-                distances[b][i] = Math.max(distance(i, all.get(b)), tiny);
-            }
-        });
-        for (int i = 0; i < pointCount; i++) {
+        double[] reach = new double[pointCount]; // the bones up to this distance are the closest ones
+        int[] sharing = new int[pointCount];
+        float[] hold = new float[pointCount];
+        IntStream.range(0, pointCount).parallel().forEach(i -> {
+            double[] distances = new double[all.size()];
             double closest = Double.MAX_VALUE;
-            for (double[] distance : distances) {
-                closest = Math.min(closest, distance[i]);
-            }
-            int count = 0;
-            for (double[] distance : distances) {
-                count += distance[i] <= closest * 1.0001 ? 1 : 0;
-            }
-            strength[i] = Math.max(area[i], tiny * tiny) / (closest * closest);
             for (int b = 0; b < distances.length; b++) {
-                if (distances[b][i] <= closest * 1.0001) {
-                    shares[b] = shares[b] == null ? new double[pointCount] : shares[b];
-                    shares[b][i] = 1.0 / count;
+                distances[b] = Math.max(distance(i, all.get(b)), tiny);
+                closest = Math.min(closest, distances[b]);
+            }
+            reach[i] = closest * JUST_AS_CLOSE;
+            for (double distance : distances) {
+                sharing[i] += distance <= reach[i] ? 1 : 0;
+            }
+            hold[i] = (float) (Math.max(area[i], tiny * tiny) / (closest * closest));
+        });
+        HeatSurface surface = new HeatSurface(edges, conduction, hold);
+        IntStream.range(0, all.size()).parallel().forEach(b -> {
+            float[] heat = new float[pointCount];
+            for (int i = 0; i < pointCount; i++) {
+                if (Math.max(distance(i, all.get(b)), tiny) <= reach[i]) {
+                    heat[i] = hold[i] / sharing[i];
                 }
             }
-        }
-        IntStream.range(0, all.size()).parallel().filter(b -> shares[b] != null)
-                .forEach(b -> keep(b, warmth(strength, shares[b])));
+            keep(b, surface.warmth(heat));
+        });
         normalise();
     }
 
@@ -173,12 +170,10 @@ final class BoneHeat {
 
     /** From a point to a bone, but much longer if the bone is in front of the surface instead of behind it. */
     private double distance(int point, Bone bone) {
-        double[] from = new double[3]; // from the head to the point
         double[] along = { bone.tail().x() - bone.head().x(), bone.tail().y() - bone.head().y(),
             bone.tail().z() - bone.head().z() };
-        from[0] = places[point * 3] - bone.head().x();
-        from[1] = places[point * 3 + 1] - bone.head().y();
-        from[2] = places[point * 3 + 2] - bone.head().z();
+        double[] from = { places[point * 3] - bone.head().x(), places[point * 3 + 1] - bone.head().y(),
+            places[point * 3 + 2] - bone.head().z() }; // from the head to the point
         double squared = dot(along, along);
         double part = squared > 0 ? Math.clamp(dot(from, along) / squared, 0, 1) : 0;
         for (int axis = 0; axis < 3; axis++) {
@@ -191,59 +186,12 @@ final class BoneHeat {
         return length / (0.5 * (cosine + 1.001));
     }
 
-    /**
-     * How warm one bone makes each point, from 0 to 1, once nothing changes any more: the solution w of
-     * (Laplacian + strength) w = strength * share, by the method of conjugate gradients.
-     */
-    private double[] warmth(double[] strength, double[] share) {
-        double[] w = share.clone();
-        double[] rest = new double[pointCount];
-        double[] step = new double[pointCount];
-        double[] result = new double[pointCount];
-        multiply(strength, w, result);
-        double error = 0;
-        double whole = 0;
-        for (int i = 0; i < pointCount; i++) {
-            double wanted = strength[i] * share[i];
-            rest[i] = wanted - result[i];
-            step[i] = rest[i] / (sum[i] + strength[i]);
-            error += rest[i] * step[i];
-            whole += wanted * wanted / (sum[i] + strength[i]);
-        }
-        for (int n = 0; n < MAX_STEPS && error > 1e-8 * whole; n++) {
-            multiply(strength, step, result);
-            double length = error / dot(step, result);
-            double before = error;
-            error = 0;
-            for (int i = 0; i < pointCount; i++) {
-                w[i] += length * step[i];
-                rest[i] -= length * result[i];
-                error += rest[i] * rest[i] / (sum[i] + strength[i]);
-            }
-            for (int i = 0; i < pointCount; i++) {
-                step[i] = rest[i] / (sum[i] + strength[i]) + error / before * step[i];
-            }
-        }
-        return w;
-    }
-
-    private void multiply(double[] strength, double[] w, double[] result) {
-        for (int i = 0; i < pointCount; i++) {
-            result[i] = strength[i] * w[i];
-        }
-        for (int e = 0; e < conduction.length; e++) {
-            double flow = conduction[e] * (w[edges[e * 2]] - w[edges[e * 2 + 1]]);
-            result[edges[e * 2]] += flow;
-            result[edges[e * 2 + 1]] -= flow;
-        }
-    }
-
     // ---- The strongest bones ----------------------------------------------------------------
 
     /** Puts a bone among the strongest ones of each point where it belongs there; they are sorted. */
-    private synchronized void keep(int bone, double[] warmth) {
+    private synchronized void keep(int bone, float[] warmth) {
         for (int i = 0; i < pointCount; i++) {
-            float weight = (float) warmth[i];
+            float weight = warmth[i];
             int first = i * BONES_PER_VERTEX;
             int k = first + BONES_PER_VERTEX - 1;
             if (weight < SMALLEST_WEIGHT || weight <= weights[k]) {

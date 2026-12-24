@@ -31,6 +31,8 @@ public final class LoopCut {
 
     private final PolygonMesh mesh;
     private final Row row;
+    private int lastCuts;
+    private Edited<PolygonMesh> last;
 
     private LoopCut(PolygonMesh mesh, Row row) {
         this.mesh = mesh;
@@ -45,12 +47,12 @@ public final class LoopCut {
 
     /** The row through an edge. Slides towards the {@code b} end of that edge are positive. */
     static Row row(PolygonMesh mesh, int edge) {
-        List<List<EdgeUses.Use>> uses = EdgeUses.of(mesh);
+        EdgeUses uses = new EdgeUses(mesh);
         List<Step> steps = new ArrayList<>();
         Map<Integer, Integer> edges = new LinkedHashMap<>();
         edges.put(edge, mesh.edges().get(edge).a());
         Set<Integer> visited = new HashSet<>();
-        if (uses.get(edge).size() <= 2) {
+        if (uses.count(edge) <= 2) {
             for (EdgeUses.Use start : uses.get(edge)) {
                 EdgeUses.Use use = start;
                 int current = edge;
@@ -99,6 +101,10 @@ public final class LoopCut {
             faces.set(step.face, strips.getFirst());
             faces.addAll(strips.subList(1, strips.size()));
         }
+        if (last != null && lastCuts == cuts) { // the same edges in other places
+            last = new Edited<>(last.shape().with(vertices, faces), last.selection());
+            return last;
+        }
         PolygonMesh result = new PolygonMesh(vertices, faces);
         Set<Integer> selected = new HashSet<>();
         for (int e = 0; e < result.edges().size(); e++) {
@@ -106,7 +112,9 @@ public final class LoopCut {
                 selected.add(e);
             }
         }
-        return new Edited<>(result, new MeshSelection(Kind.EDGE, selected));
+        lastCuts = cuts;
+        last = new Edited<>(result, new MeshSelection(Kind.EDGE, selected));
+        return last;
     }
 
     /** The pieces of one face of the row. */

@@ -67,41 +67,44 @@ public final class MeshData {
             float[] texCoords1,
             int[] indices,
             Shape shape) {
+        this(positions.clone(), normals.clone(), tangents == null ? null : tangents.clone(),
+                bitangents == null ? null : bitangents.clone(), uvSetOrFallback(texCoords0, positions.length / 3, null),
+                uvSetOrFallback(texCoords1, positions.length / 3, texCoords0), indices.clone(), shape, null);
+    }
+
+    /** Takes over the arrays; missing tangents are generated. */
+    private MeshData(float[] positions, float[] normals, float[] tangents, float[] bitangents, float[] texCoords0,
+            float[] texCoords1, int[] indices, Shape shape, Object key) {
+        replaceZeroVectors(normals);
+        this.positions = positions;
+        this.normals = normals;
+        this.texCoords0 = texCoords0;
+        this.texCoords1 = texCoords1;
+        this.indices = indices;
         this.shape = shape;
-        this.key = null;
-        this.positions = Arrays.copyOf(positions, positions.length);
-        this.normals = copyWithoutZeroVectors(normals);
-        int vertexCount = this.positions.length / 3;
-        this.texCoords0 = uvSetOrFallback(texCoords0, vertexCount, null);
-        this.texCoords1 = uvSetOrFallback(texCoords1, vertexCount, this.texCoords0);
-        this.indices = Arrays.copyOf(indices, indices.length);
+        this.key = key;
         if (tangents != null && bitangents != null) {
-            this.tangents = Arrays.copyOf(tangents, tangents.length);
-            this.bitangents = Arrays.copyOf(bitangents, bitangents.length);
+            this.tangents = tangents;
+            this.bitangents = bitangents;
         } else {
             TangentGenerator.Tangents generated =
-                    TangentGenerator.generate(this.positions, this.normals, this.texCoords0, this.indices);
+                    TangentGenerator.generate(positions, normals, texCoords0, indices);
             this.tangents = generated.tangents();
             this.bitangents = generated.bitangents();
         }
-        this.boundsCenter = computeBoundsCenter(this.positions);
-        this.boundsRadius = computeBoundsRadius(this.positions, boundsCenter);
-    }
-
-    /** A moved version of {@code original}; see {@link #deformed}. */
-    private MeshData(MeshData original, float[] positions, float[] normals, float[] tangents, float[] bitangents,
-            Object key) {
-        this.positions = positions;
-        this.normals = normals;
-        this.tangents = tangents;
-        this.bitangents = bitangents;
-        this.texCoords0 = original.texCoords0;
-        this.texCoords1 = original.texCoords1;
-        this.indices = original.indices;
-        this.shape = null;
-        this.key = key;
         this.boundsCenter = computeBoundsCenter(positions);
         this.boundsRadius = computeBoundsRadius(positions, boundsCenter);
+    }
+
+    /**
+     * A mesh of these arrays themselves: they are not copied, so the caller must not change them afterwards. Tangents
+     * are generated.
+     *
+     * @param shape what the triangles were made from
+     */
+    public static MeshData takingOver(float[] positions, float[] normals, float[] texCoords0, float[] texCoords1,
+            int[] indices, Shape shape) {
+        return new MeshData(positions, normals, null, null, texCoords0, texCoords1, indices, shape, null);
     }
 
     /**
@@ -111,17 +114,18 @@ public final class MeshData {
      * @param key see {@link #key()}
      */
     public MeshData deformed(float[] positions, float[] normals, float[] tangents, float[] bitangents, Object key) {
-        return new MeshData(this, positions, normals, tangents, bitangents, key);
+        return new MeshData(positions, normals, tangents, bitangents, texCoords0, texCoords1, indices, null, key);
     }
 
-    /** This mesh as one that will not move: without a {@link #key}. */
-    public MeshData still() {
-        return key == null ? this : deformed(positions, normals, tangents, bitangents, null);
+    /** The same mesh with another {@link #key}. */
+    public MeshData withKey(Object key) {
+        return key == this.key ? this : new MeshData(positions, normals, tangents, bitangents, texCoords0, texCoords1,
+                indices, shape, key);
     }
 
     /**
-     * What stays the same while a mesh is deformed frame after frame, or {@code null}. Meshes with the same key have
-     * the same number of vertices and triangles, so the renderer can reuse its buffers for them.
+     * What versions of a mesh have in common that take turns quickly, such as the frames of an animation, or the
+     * shapes while a vertex is dragged; else {@code null}. The renderer only keeps the last mesh with the same key.
      */
     public Object key() {
         return key;
@@ -187,6 +191,11 @@ public final class MeshData {
         return IntBuffer.wrap(indices).asReadOnlyBuffer();
     }
 
+    /** Whether the triangles connect the same vertices as those of another mesh, wherever these are. */
+    public boolean hasIndicesOf(MeshData other) {
+        return Arrays.equals(indices, other.indices);
+    }
+
     public int vertexCount() {
         return positions.length / 3;
     }
@@ -214,17 +223,17 @@ public final class MeshData {
     }
 
     /** Some files contain normals of length zero. They point nowhere, so shading them gives garbage. */
-    private static float[] copyWithoutZeroVectors(float[] normals) {
-        float[] copy = Arrays.copyOf(normals, normals.length);
-        for (int i = 0; i + 2 < copy.length; i += 3) {
-            float lengthSquared = copy[i] * copy[i] + copy[i + 1] * copy[i + 1] + copy[i + 2] * copy[i + 2];
-            if (!(lengthSquared > 1e-12f)) { // written this way to also replace NaN
-                copy[i] = 0.0f;
-                copy[i + 1] = 1.0f;
-                copy[i + 2] = 0.0f;
+    private static void replaceZeroVectors(float[] normals) {
+        for (int i = 0; i + 2 < normals.length; i += 3) {
+            float x = normals[i];
+            float y = normals[i + 1];
+            float z = normals[i + 2];
+            if (!(x * x + y * y + z * z > 1e-12f)) { // written this way to also replace NaN
+                normals[i] = 0.0f;
+                normals[i + 1] = 1.0f;
+                normals[i + 2] = 0.0f;
             }
         }
-        return copy;
     }
 
     /**

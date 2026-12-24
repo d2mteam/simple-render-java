@@ -2,6 +2,7 @@ package com.simplerender.asset.polygon;
 
 import static com.simplerender.asset.polygon.MeshOperationsTest.assertSolid;
 import static com.simplerender.asset.polygon.MeshOperationsTest.volume;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -86,6 +87,30 @@ class MeshToolsTest {
                 assertEquals(0.25, vertex.subtract(inner).length(), 0.005);
             }
         }
+    }
+
+    /** While the mouse moves, the tools only move the vertices of their last result. */
+    @Test
+    void goingOnIsTheSameAsStartingAnew() {
+        MeshSelection edges = new MeshSelection(Kind.EDGE, Set.of(0, 3, 4));
+        Bevel bevel = Bevel.of(CUBE, edges).orElseThrow();
+        bevel.at(0.1f, 2).shape().toMeshData();
+        assertSameResult(Bevel.of(CUBE, edges).orElseThrow().at(0.2f, 2), bevel.at(0.2f, 2));
+
+        MeshSelection face = new MeshSelection(Kind.FACE, Set.of(4));
+        Inset inset = Inset.of(CUBE, face).orElseThrow();
+        inset.at(0.1f).shape().toMeshData();
+        assertSameResult(Inset.of(CUBE, face).orElseThrow().at(0.2f), inset.at(0.2f));
+
+        LoopCut cut = LoopCut.of(CUBE, 0).orElseThrow();
+        cut.at(2, 0).shape().toMeshData();
+        assertSameResult(LoopCut.of(CUBE, 0).orElseThrow().at(2, 0.3f), cut.at(2, 0.3f));
+    }
+
+    private static void assertSameResult(Edited<PolygonMesh> expected, Edited<PolygonMesh> actual) {
+        assertEquals(expected.selection(), actual.selection());
+        assertArrayEquals(expected.shape().toMeshData().interleaved(), actual.shape().toMeshData().interleaved());
+        assertArrayEquals(expected.shape().toMeshData().indices(), actual.shape().toMeshData().indices());
     }
 
     @Test

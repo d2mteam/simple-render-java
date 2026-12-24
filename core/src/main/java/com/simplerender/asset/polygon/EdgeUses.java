@@ -9,20 +9,42 @@ final class EdgeUses {
     record Use(int face, int corner) {
     }
 
-    private EdgeUses() {
-    }
+    private final int[] start; // of the uses of every edge in the two lists below; one more at the end
+    private final int[] faces;
+    private final int[] corners;
 
-    /** For every edge, its uses. Most have two, the border of a sheet has one. */
-    static List<List<Use>> of(PolygonMesh mesh) {
-        List<List<Use>> uses = new ArrayList<>(mesh.edges().size());
-        for (int e = 0; e < mesh.edges().size(); e++) {
-            uses.add(new ArrayList<>(2));
-        }
+    EdgeUses(PolygonMesh mesh) {
+        start = new int[mesh.edges().size() + 1];
         for (int f = 0; f < mesh.faces().size(); f++) {
             for (int i = 0; i < mesh.faces().get(f).size(); i++) {
-                uses.get(mesh.edgeAt(f, i)).add(new Use(f, i));
+                start[mesh.edgeAt(f, i) + 1]++;
             }
         }
+        for (int e = 1; e < start.length; e++) {
+            start[e] += start[e - 1];
+        }
+        faces = new int[start[start.length - 1]];
+        corners = new int[faces.length];
+        int[] next = start.clone();
+        for (int f = 0; f < mesh.faces().size(); f++) {
+            for (int i = 0; i < mesh.faces().get(f).size(); i++) {
+                int at = next[mesh.edgeAt(f, i)]++;
+                faces[at] = f;
+                corners[at] = i;
+            }
+        }
+    }
+
+    /** Most edges have two uses, those at the border of a sheet have one. */
+    List<Use> get(int edge) {
+        List<Use> uses = new ArrayList<>(2);
+        for (int i = start[edge]; i < start[edge + 1]; i++) {
+            uses.add(new Use(faces[i], corners[i]));
+        }
         return uses;
+    }
+
+    int count(int edge) {
+        return start[edge + 1] - start[edge];
     }
 }

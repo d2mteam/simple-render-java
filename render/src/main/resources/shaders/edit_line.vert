@@ -1,18 +1,21 @@
 #version 330 core
-// Places a band, a few pixels wide, along an edge of the edited mesh, or a square on one of its vertices.
-layout(location = 0) in vec4 aFrom; // place in the space of the mesh; 1 if this end is highlighted, or 0
-layout(location = 1) in vec4 aTo;   // not used for a vertex
+// Places a band, a few pixels wide, along an edge of the edited mesh. Short edges become lines of one pixel, and
+// vertices become points.
+layout(location = 0) in vec4 aEnds; // the numbers of the vertices at both ends; 1 if they are highlighted, or 0
 
-const float RIM = 2.0; // pixels around the line for its dark outline and smooth edges
+const float OUTLINE_WIDTH = 1.5; // pixels around a line or point
+const float SHORT = 10.0;        // pixels; edges below this are many, and bands would take long and hide the mesh
+const float DENSE = 5.0;         // pixels; where edges are shorter, only highlighted points are drawn
 
+uniform samplerBuffer uVertices; // where they are, in the space of the mesh
 uniform mat4 uModelView;
 uniform mat4 uProjection;
 uniform vec2 uImageSize; // in pixels
 uniform bool uIsPoint;
+uniform bool uIsThin;      // draws the short edges, and otherwise the others
 uniform float uWidth;      // in pixels
 uniform float uEdgeLength; // of the mesh on average, in the world
 
-out vec2 vPosition;     // in pixels: how far along the line, and how far to its side
 flat out vec2 vStart;   // the pixel where the line starts
 flat out vec2 vAlong;   // its direction
 flat out float vLength; // in pixels
@@ -27,10 +30,9 @@ vec2 pixel(vec3 position) {
 }
 
 void main() {
-    vec4 to = uIsPoint ? aFrom : aTo;
-    vec3 start = (uModelView * vec4(aFrom.xyz, 1.0)).xyz;
-    vec3 end = (uModelView * vec4(to.xyz, 1.0)).xyz;
-    vec2 highlight = vec2(aFrom.w, to.w);
+    vec3 start = (uModelView * vec4(texelFetch(uVertices, int(aEnds.x)).xyz, 1.0)).xyz;
+    vec3 end = (uModelView * vec4(texelFetch(uVertices, int(aEnds.y)).xyz, 1.0)).xyz;
+    vec2 highlight = aEnds.zw;
 
     float near = uProjection[3][2] / (uProjection[2][2] - 1.0);
     if (start.z > -near && end.z > -near) {
@@ -52,19 +54,29 @@ void main() {
     vec2 line = pixel(end) - vStart;
     vLength = length(line);
     vAlong = vLength > 0.001 ? line / vLength : vec2(1.0, 0.0);
-    vec2 side = vec2(-vAlong.y, vAlong.x);
-
     vWidth = uWidth;
-    if (uIsPoint) {
-        // Large points on a dense mesh would hide it. What is selected stays easier to see.
-        float edgePixels = uEdgeLength * uProjection[1][1] * uImageSize.y * 0.5 / -start.z;
-        vWidth = clamp(edgePixels * 0.3, highlight.x > 0.5 ? 4.0 : 1.5, uWidth);
-    }
-    bool atEnd = (gl_VertexID & 1) == 1;
-    float radius = vWidth * 0.5 + RIM;
-    vPosition = vec2(atEnd ? vLength + radius : -radius, (gl_VertexID & 2) == 2 ? radius : -radius);
     vInverseDistance = -1.0 / vec2(start.z, end.z);
     vHighlight = highlight;
-    vec2 corner = vStart + vAlong * vPosition.x + side * vPosition.y;
+    if (!uIsPoint && uIsThin != (vLength < SHORT)) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+
+    bool atEnd = (gl_VertexID & 1) == 1;
+    vec2 corner = atEnd ? vStart + line : vStart;
+    if (uIsPoint) {
+        float edgePixels = uEdgeLength * uProjection[1][1] * uImageSize.y * 0.5 / -start.z;
+        bool isHighlighted = highlight.x > 0.5;
+        // Large points on a dense mesh would hide it. What is selected stays easier to see.
+        vWidth = clamp(edgePixels * 0.3, isHighlighted ? 4.0 : 1.5, uWidth);
+        gl_PointSize = vWidth + 2.0 * OUTLINE_WIDTH + 1.0; // one more, as some drivers round it
+        if (!isHighlighted && edgePixels < DENSE) {
+            corner = vec2(-100.0); // outside of the picture
+        }
+    } else if (!uIsThin) {
+        float radius = vWidth * 0.5 + OUTLINE_WIDTH;
+        vec2 side = vec2(-vAlong.y, vAlong.x);
+        corner += vAlong * (atEnd ? radius : -radius) + side * ((gl_VertexID & 2) == 2 ? radius : -radius);
+    }
     gl_Position = vec4(corner / uImageSize * 2.0 - 1.0, 0.0, 1.0);
 }

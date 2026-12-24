@@ -18,7 +18,7 @@ public final class MeshLoops {
      * face, along the border.
      */
     public static Set<Integer> edgeLoop(PolygonMesh mesh, int start) {
-        List<List<EdgeUses.Use>> uses = EdgeUses.of(mesh);
+        EdgeUses uses = new EdgeUses(mesh);
         List<List<Integer>> atVertex = new ArrayList<>();
         for (int v = 0; v < mesh.vertices().size(); v++) {
             atVertex.add(new ArrayList<>(4));
@@ -27,7 +27,7 @@ public final class MeshLoops {
             atVertex.get(mesh.edges().get(e).a()).add(e);
             atVertex.get(mesh.edges().get(e).b()).add(e);
         }
-        boolean border = uses.get(start).size() == 1;
+        boolean border = uses.count(start) == 1;
         Set<Integer> loop = new HashSet<>(Set.of(start));
         for (int end : new int[] { mesh.edges().get(start).a(), mesh.edges().get(start).b() }) {
             int edge = start;
@@ -37,9 +37,9 @@ public final class MeshLoops {
                 List<Integer> next;
                 if (border) {
                     next = atVertex.get(vertex).stream()
-                            .filter(e -> e != current && uses.get(e).size() == 1).toList();
+                            .filter(e -> e != current && uses.count(e) == 1).toList();
                 } else if (atVertex.get(vertex).size() == 4
-                        && atVertex.get(vertex).stream().allMatch(e -> uses.get(e).size() == 2)) {
+                        && atVertex.get(vertex).stream().allMatch(e -> uses.count(e) == 2)) {
                     Set<Integer> beside =
                             uses.get(current).stream().map(EdgeUses.Use::face).collect(Collectors.toSet());
                     next = atVertex.get(vertex).stream()

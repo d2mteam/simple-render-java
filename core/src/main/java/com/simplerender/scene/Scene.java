@@ -82,6 +82,16 @@ public final class Scene {
         return new SceneSnapshot(camera.snapshot(), environment, lights, meshes, particles, editOverlay);
     }
 
+    /**
+     * As {@link #snapshot}, for a picture that is kept: waits until it is known how the bones move every mesh, while
+     * others can go on using the scene.
+     */
+    public SceneSnapshot finalSnapshot() {
+        double time = animationTime();
+        bentObjects().forEach(o -> o.shownAt(time)); // each remembers the result
+        return snapshot();
+    }
+
     // ---- Animation --------------------------------------------------------------------------
 
     /** Seconds on the clock that all animations follow; each clip repeats by itself. */
@@ -107,11 +117,19 @@ public final class Scene {
      * deformed and moved. For example to pick them. Do not hand these back to {@link #replace}.
      */
     public synchronized List<PlacedObject> shownObjects() {
-        List<PlacedObject> shown = tree().placed().stream().filter(o -> tree().isShown(o.object())).toList();
         // Models have many meshes: bend them side by side. Each remembers its pose until something changes.
-        shown.stream().filter(o -> o.object().isAnimated() || o.bones() != null && !isAtRest(o)).toList()
-                .parallelStream().forEach(o -> o.shownAt(animationTime));
-        return shown.stream().map(o -> isAtRest(o) ? o : o.shownAt(animationTime)).toList();
+        bentObjects().parallelStream().forEach(o -> o.previewAt(animationTime));
+        return visibleObjects().stream().map(o -> isAtRest(o) ? o : o.previewAt(animationTime)).toList();
+    }
+
+    private synchronized List<PlacedObject> visibleObjects() {
+        return tree().placed().stream().filter(o -> tree().isShown(o.object())).toList();
+    }
+
+    /** Those with a mesh that clips or bones may bend. */
+    private synchronized List<PlacedObject> bentObjects() {
+        return visibleObjects().stream()
+                .filter(o -> o.object().isAnimated() || o.bones() != null && !isAtRest(o)).toList();
     }
 
     /**

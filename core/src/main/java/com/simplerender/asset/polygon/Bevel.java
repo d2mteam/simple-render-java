@@ -43,6 +43,7 @@ public final class Bevel {
     private final Map<Integer, Vector3f[]> gradients = new HashMap<>();
     private int segments;
     private Template template;
+    private Edited<PolygonMesh> last; // made from the template
 
     private Bevel(PolygonMesh mesh, Kind kind, Set<Integer> edges) {
         this.mesh = mesh;
@@ -89,6 +90,7 @@ public final class Bevel {
         if (template == null || this.segments != segments) {
             template = template(segments);
             this.segments = segments;
+            last = null;
         }
         List<Vector3f> vertices = new ArrayList<>(template.used.length);
         for (int point : template.used) {
@@ -106,8 +108,13 @@ public final class Bevel {
             }
             faces.add(new Face(piece.points, uvs, piece.sharp));
         }
-        PolygonMesh result = new PolygonMesh(vertices, faces);
-        return new Edited<>(result, new MeshSelection(Kind.FACE, template.added).to(kind, result));
+        if (last == null) {
+            PolygonMesh result = new PolygonMesh(vertices, faces);
+            last = new Edited<>(result, new MeshSelection(Kind.FACE, template.added).to(kind, result));
+        } else { // the same edges in other places
+            last = new Edited<>(last.shape().with(vertices, faces), last.selection());
+        }
+        return last;
     }
 
     // ---- The faces for a number of segments -------------------------------------------------

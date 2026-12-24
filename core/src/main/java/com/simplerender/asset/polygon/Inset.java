@@ -21,6 +21,7 @@ public final class Inset {
     private final Region region;
     /** The way inwards of every vertex around the faces, for a width of 1. */
     private final Map<Integer, Vector3f> inwards = new HashMap<>();
+    private Edited<PolygonMesh> last;
 
     private Inset(PolygonMesh mesh, Kind kind, Region region) {
         this.mesh = mesh;
@@ -94,8 +95,13 @@ public final class Inset {
                     new int[] { border.from(), border.to(), copies.get(border.to()), copies.get(border.from()) },
                     uvs, new boolean[] { face.sharp()[border.corner()], flat, flat, flat }));
         }
-        PolygonMesh result = new PolygonMesh(vertices, faces);
-        return new Edited<>(result, new MeshSelection(Kind.FACE, region.faces).to(kind, result));
+        if (last == null) {
+            PolygonMesh result = new PolygonMesh(vertices, faces);
+            last = new Edited<>(result, new MeshSelection(Kind.FACE, region.faces).to(kind, result));
+        } else { // the same edges in other places
+            last = new Edited<>(last.shape().with(vertices, faces), last.selection());
+        }
+        return last;
     }
 
     /** The UVs of a face whose corners have moved inwards: those that were there before. */

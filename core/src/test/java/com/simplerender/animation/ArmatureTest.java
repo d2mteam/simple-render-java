@@ -2,6 +2,7 @@ package com.simplerender.animation;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -43,6 +44,12 @@ class ArmatureTest {
             }
             assertArrayEquals(turned, new float[] { stiff[i], stiff[i + 1], stiff[i + 2] }, 1e-5f);
         }
+
+        // Poses of the same mesh take turns in one buffer; another one has other triangles.
+        Object key = all.bend(tube, posed, place).key();
+        Armature more = posed.with(rest.bones().get(0).withPose(Transform.at(1, 0, 0)));
+        assertSame(key, all.bend(tube, more, place).key());
+        assertNotSame(key, all.bend(tube(10, 2), more, place).key());
     }
 
     @Test

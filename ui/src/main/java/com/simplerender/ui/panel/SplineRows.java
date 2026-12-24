@@ -14,8 +14,11 @@ final class SplineRows {
     }
 
     static void addTo(Form<SceneObject> object) {
-        Form<Spline> spline = object.section("Curve or patch", true, value -> splineOf(value) != null)
-                .focus(SplineRows::splineOf, SplineRows::withShape);
+        object.section("Curve or patch", true, value -> splineOf(value) != null, SplineRows::addRows);
+    }
+
+    private static void addRows(Form<SceneObject> object) {
+        Form<Spline> spline = object.focus(SplineRows::splineOf, SplineRows::withShape);
         spline.choice("Interpolation", List.of(Interpolation.values()), Spline::interpolation,
                 (s, kind) -> s.with(d -> d.interpolation = kind));
         spline.number("Resolution", 1, 1, 64, 0, Spline::resolution, (s, v) -> s.with(d -> d.resolution = (int) v));

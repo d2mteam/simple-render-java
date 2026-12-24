@@ -8,6 +8,7 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL33;
 
 /**
@@ -69,8 +70,24 @@ public final class InstancedQuads implements AutoCloseable {
 
     /** Draws the quads that were sent last. */
     public void drawAgain() {
+        draw(GL11.GL_TRIANGLE_STRIP, 4);
+    }
+
+    /** As {@link #drawAgain}, but only a line of one pixel for each quad, from corner 0 to 1: much less work. */
+    public void drawLines() {
+        draw(GL11.GL_LINES, 2);
+    }
+
+    /** As {@link #drawAgain}, but a point at corner 0, as large as the shader says. Also less work than a quad. */
+    public void drawPoints() {
+        GL11.glEnable(GL32.GL_PROGRAM_POINT_SIZE);
+        draw(GL11.GL_POINTS, 1);
+        GL11.glDisable(GL32.GL_PROGRAM_POINT_SIZE);
+    }
+
+    private void draw(int shape, int corners) {
         GL30.glBindVertexArray(vertexArray);
-        GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, count);
+        GL31.glDrawArraysInstanced(shape, 0, corners, count);
         GL30.glBindVertexArray(0);
     }
 

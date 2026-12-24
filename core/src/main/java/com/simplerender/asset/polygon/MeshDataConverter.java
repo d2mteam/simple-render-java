@@ -2,6 +2,7 @@ package com.simplerender.asset.polygon;
 
 import com.simplerender.asset.MeshData;
 import com.simplerender.asset.Shape;
+import com.simplerender.math.Parallel;
 import com.simplerender.math.Vector3f;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -25,60 +26,92 @@ final class MeshDataConverter {
 
     // ---- To triangles -----------------------------------------------------------------------
 
+    /**
+     * The corners of all faces, counted through. Moving vertices does not change any of this.
+     *
+     * @param first    the first corner of every face, and at the end the number of all corners
+     * @param normal   the number of the normal at every corner; corners with the same one share it
+     * @param vertex   where each of the normals is
+     * @param lacksUvs whether there are faces without any
+     */
+    record Corners(int[] first, int[] normal, int[] vertex, boolean lacksUvs) {
+    }
+
     /** @param shape what the triangles remember */
     static MeshData toTriangles(PolygonMesh mesh, Shape shape) {
         List<Face> faces = mesh.faces();
-        int[] first = new int[faces.size() + 1]; // the corners of all faces are counted through
-        for (int f = 0; f < faces.size(); f++) {
-            first[f + 1] = first[f] + faces.get(f).size();
-        }
-        int cornerCount = first[faces.size()];
-        int[] smooth = smoothCorners(mesh, first);
-        float[] normalSums = normalSums(mesh, first, smooth);
-        float scale = imageScale(mesh);
+        Corners corners = mesh.corners();
+        int cornerCount = corners.normal().length;
+        float[] faceNormals = new float[cornerCount * 3];
+        float[] uvs = new float[cornerCount * Face.UV_SIZE];
+        float scale = corners.lacksUvs() ? imageScale(mesh) : 1.0f;
+        Parallel.inParts(faces.size(), (from, to) -> {
+            for (int f = from; f < to; f++) {
+                Face face = faces.get(f);
+                putNormals(mesh, face, faceNormals, corners.first()[f]);
+                System.arraycopy(face.uvs() != null ? face.uvs() : projectedUvs(mesh, face, scale), 0,
+                        uvs, corners.first()[f] * Face.UV_SIZE, face.size() * Face.UV_SIZE);
+            }
+        });
 
-        float[] positions = new float[cornerCount * 3];
-        float[] normals = new float[cornerCount * 3];
-        float[] uvs0 = new float[cornerCount * 2];
-        float[] uvs1 = new float[cornerCount * 2];
+        float[] normalSums = new float[corners.vertex().length * 3];
         int[] vertexAt = new int[cornerCount];
-        int[] newest = new int[cornerCount];   // for corners with one normal: the last vertex made for them, or -1
+        int[] cornerOf = new int[cornerCount]; // the corner that each vertex was made for
+        int[] newest = new int[corners.vertex().length]; // for each normal: the last vertex with it, or -1
         int[] previous = new int[cornerCount]; // the vertex with the same normal that was made before
         Arrays.fill(newest, -1);
         int count = 0;
-        for (int f = 0; f < faces.size(); f++) {
-            Face face = faces.get(f);
-            float[] uvs = face.uvs() != null ? face.uvs() : projectedUvs(mesh, face, scale);
-            for (int i = 0; i < face.size(); i++) {
-                int same = find(smooth, first[f] + i);
-                int vertex = newest[same];
-                while (vertex >= 0 && !hasUvs(vertex, uvs0, uvs1, uvs, i * Face.UV_SIZE)) {
-                    vertex = previous[vertex];
-                }
-                if (vertex < 0) {
-                    vertex = count++;
-                    put(positions, vertex, mesh.corner(face, i));
-                    put(normals, vertex, get(normalSums, same).normalize());
-                    System.arraycopy(uvs, i * Face.UV_SIZE, uvs0, vertex * 2, 2);
-                    System.arraycopy(uvs, i * Face.UV_SIZE + 2, uvs1, vertex * 2, 2);
-                    previous[vertex] = newest[same];
-                    newest[same] = vertex;
-                }
-                vertexAt[first[f] + i] = vertex;
+        for (int corner = 0; corner < cornerCount; corner++) {
+            int normal = corners.normal()[corner];
+            for (int i = 0; i < 3; i++) {
+                normalSums[normal * 3 + i] += faceNormals[corner * 3 + i];
             }
+            int vertex = newest[normal];
+            while (vertex >= 0 && !sameUvs(uvs, corner, cornerOf[vertex])) {
+                vertex = previous[vertex];
+            }
+            if (vertex < 0) {
+                vertex = count++;
+                cornerOf[vertex] = corner;
+                previous[vertex] = newest[normal];
+                newest[normal] = vertex;
+            }
+            vertexAt[corner] = vertex;
         }
+
+        float[] positions = new float[count * 3];
+        float[] normals = new float[count * 3];
+        float[] uvs0 = new float[count * 2];
+        float[] uvs1 = new float[count * 2];
+        Parallel.inParts(count, (from, to) -> {
+            for (int v = from; v < to; v++) {
+                int normal = corners.normal()[cornerOf[v]];
+                put(positions, v, mesh.vertices().get(corners.vertex()[normal]));
+                put(normals, v, get(normalSums, normal).normalize());
+                System.arraycopy(uvs, cornerOf[v] * Face.UV_SIZE, uvs0, v * 2, 2);
+                System.arraycopy(uvs, cornerOf[v] * Face.UV_SIZE + 2, uvs1, v * 2, 2);
+            }
+        });
         PolygonMesh.Triangles triangles = mesh.triangles();
         int[] indices = new int[triangles.corners().length];
         for (int i = 0; i < indices.length; i++) {
-            indices[i] = vertexAt[first[triangles.faces()[i / 3]] + triangles.corners()[i]];
+            indices[i] = vertexAt[corners.first()[triangles.faces()[i / 3]] + triangles.corners()[i]];
         }
-        return new MeshData(Arrays.copyOf(positions, count * 3), Arrays.copyOf(normals, count * 3), null, null,
-                Arrays.copyOf(uvs0, count * 2), Arrays.copyOf(uvs1, count * 2), indices, shape);
+        return MeshData.takingOver(positions, normals, uvs0, uvs1, indices, shape);
     }
 
-    /** Joins corners that share a normal: those on both sides of every edge that is not sharp. */
-    private static int[] smoothCorners(PolygonMesh mesh, int[] first) {
+    static int[] firstCorners(List<Face> faces) {
+        int[] first = new int[faces.size() + 1];
+        for (int f = 0; f < faces.size(); f++) {
+            first[f + 1] = first[f] + faces.get(f).size();
+        }
+        return first;
+    }
+
+    /** Corners on both sides of an edge share their normals, unless the edge is sharp. */
+    static Corners corners(PolygonMesh mesh) {
         List<Face> faces = mesh.faces();
+        int[] first = firstCorners(faces);
         int[] parent = new int[first[faces.size()]];
         Arrays.setAll(parent, corner -> corner);
         int[] faceAt = new int[mesh.edges().size()]; // the first face at each edge, or -1
@@ -104,25 +137,41 @@ final class MeshDataConverter {
                 }
             }
         }
-        return parent;
+        return numbered(mesh, first, parent);
     }
 
-    /** The normals of the faces at joined corners, added up; faces count more the wider their corner is. */
-    private static float[] normalSums(PolygonMesh mesh, int[] first, int[] smooth) {
-        float[] sums = new float[smooth.length * 3];
+    /** Gives numbers to the groups of joined corners. */
+    private static Corners numbered(PolygonMesh mesh, int[] first, int[] parent) {
+        int[] normal = new int[parent.length];
+        int[] vertex = new int[parent.length];
+        int[] numbers = new int[parent.length]; // of the groups, plus 1
+        int count = 0;
+        boolean lacksUvs = false;
         for (int f = 0; f < mesh.faces().size(); f++) {
             Face face = mesh.faces().get(f);
-            Vector3f normal = mesh.area(face).normalize();
-            for (int i = 0; i < face.size(); i++) {
-                Vector3f corner = mesh.corner(face, i);
-                Vector3f before = mesh.corner(face, (i + face.size() - 1) % face.size()).subtract(corner);
-                Vector3f after = mesh.corner(face, (i + 1) % face.size()).subtract(corner);
-                float angle = (float) Math.atan2(before.cross(after).length(), before.dot(after));
-                int same = find(smooth, first[f] + i);
-                put(sums, same, get(sums, same).add(normal.scale(angle)));
+            lacksUvs |= face.uvs() == null;
+            for (int corner = first[f]; corner < first[f + 1]; corner++) {
+                int group = find(parent, corner);
+                if (numbers[group] == 0) {
+                    vertex[count] = face.vertices()[corner - first[f]];
+                    numbers[group] = ++count;
+                }
+                normal[corner] = numbers[group] - 1;
             }
         }
-        return sums;
+        return new Corners(first, normal, Arrays.copyOf(vertex, count), lacksUvs);
+    }
+
+    /** Writes the normal of a face for each of its corners. The wider the corner is, the more it counts. */
+    private static void putNormals(PolygonMesh mesh, Face face, float[] normals, int firstCorner) {
+        Vector3f normal = mesh.area(face).normalize();
+        for (int i = 0; i < face.size(); i++) {
+            Vector3f corner = mesh.corner(face, i);
+            Vector3f before = mesh.corner(face, (i + face.size() - 1) % face.size()).subtract(corner);
+            Vector3f after = mesh.corner(face, (i + 1) % face.size()).subtract(corner);
+            float angle = (float) Math.atan2(before.cross(after).length(), before.dot(after));
+            put(normals, firstCorner + i, normal.scale(angle));
+        }
     }
 
     private static void join(int[] parent, int a, int b) {
@@ -189,9 +238,13 @@ final class MeshDataConverter {
         return uvs;
     }
 
-    private static boolean hasUvs(int vertex, float[] uvs0, float[] uvs1, float[] wanted, int at) {
-        return uvs0[vertex * 2] == wanted[at] && uvs0[vertex * 2 + 1] == wanted[at + 1]
-                && uvs1[vertex * 2] == wanted[at + 2] && uvs1[vertex * 2 + 1] == wanted[at + 3];
+    private static boolean sameUvs(float[] uvs, int a, int b) {
+        for (int i = 0; i < Face.UV_SIZE; i++) {
+            if (uvs[a * Face.UV_SIZE + i] != uvs[b * Face.UV_SIZE + i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // ---- To polygons ------------------------------------------------------------------------
@@ -199,46 +252,71 @@ final class MeshDataConverter {
     /** Every triangle becomes a face. Vertices at the same place become one; where their normals differ is an edge. */
     static PolygonMesh toPolygons(MeshData mesh) {
         float[] positions = mesh.positions();
-        float[] normals = mesh.normals();
         float[] uvs0 = mesh.texCoords0();
         float[] uvs1 = mesh.texCoords1();
         int[] indices = mesh.indices();
 
-        Map<Vector3f, Integer> numbers = new HashMap<>();
-        List<Vector3f> vertices = new ArrayList<>();
+        Map<Vector3f, Integer> places = new HashMap<>();
+        List<Vector3f> vertices = new ArrayList<>(); // of the polygons
+        int[] numbers = new int[mesh.vertexCount()]; // which of these each vertex becomes, plus 1; 0 if not known yet
         List<Face> faces = new ArrayList<>();
-        Map<Edge, int[]> firstAt = new HashMap<>(); // where the first triangle at an edge starts and ends on it
+        int[] corners = new int[indices.length]; // the vertices of the triangles that become faces
         int[] triangle = new int[3];
         for (int t = 0; t + 2 < indices.length; t += 3) {
             for (int i = 0; i < 3; i++) {
                 int index = indices[t + i];
-                Vector3f p = get(positions, index);
-                Vector3f place = new Vector3f(p.x() + 0.0f, p.y() + 0.0f, p.z() + 0.0f); // makes a -0 a 0
-                Integer number = numbers.putIfAbsent(place, vertices.size());
-                if (number == null) {
-                    number = vertices.size();
-                    vertices.add(place);
+                if (numbers[index] == 0) {
+                    Vector3f p = get(positions, index);
+                    Vector3f place = new Vector3f(p.x() + 0.0f, p.y() + 0.0f, p.z() + 0.0f); // makes a -0 a 0
+                    Integer known = places.putIfAbsent(place, vertices.size());
+                    if (known == null) {
+                        vertices.add(place);
+                    }
+                    numbers[index] = known == null ? vertices.size() : known + 1;
                 }
-                triangle[i] = number;
+                triangle[i] = numbers[index] - 1;
             }
             if (triangle[0] == triangle[1] || triangle[1] == triangle[2] || triangle[2] == triangle[0]) {
                 continue; // it has no area
             }
+            System.arraycopy(indices, t, corners, faces.size() * 3, 3);
             float[] uvs = new float[3 * Face.UV_SIZE];
-            boolean[] sharp = new boolean[3];
             for (int i = 0; i < 3; i++) {
-                int from = indices[t + i];
-                int to = indices[t + (i + 1) % 3];
-                System.arraycopy(uvs0, from * 2, uvs, i * Face.UV_SIZE, 2);
-                System.arraycopy(uvs1, from * 2, uvs, i * Face.UV_SIZE + 2, 2);
-                int[] other = firstAt.putIfAbsent(Edge.between(triangle[i], triangle[(i + 1) % 3]),
-                        new int[] { from, to });
-                // The neighbour runs the other way along the edge.
-                sharp[i] = other != null && !(sameNormal(normals, from, other[1]) && sameNormal(normals, to, other[0]));
+                System.arraycopy(uvs0, indices[t + i] * 2, uvs, i * Face.UV_SIZE, 2);
+                System.arraycopy(uvs1, indices[t + i] * 2, uvs, i * Face.UV_SIZE + 2, 2);
             }
-            faces.add(new Face(triangle.clone(), uvs, sharp));
+            faces.add(new Face(triangle.clone(), uvs, new boolean[3]));
         }
-        return MeshOperations.withoutUnusedVertices(vertices, faces);
+        PolygonMesh polygons = MeshOperations.withoutUnusedVertices(vertices, faces);
+        findSharpEdges(polygons, corners, mesh.normals());
+        return polygons;
+    }
+
+    /**
+     * Fills {@link Face#sharp} of new triangles.
+     *
+     * @param corners for each of their corners, the number of its normal
+     */
+    private static void findSharpEdges(PolygonMesh mesh, int[] corners, float[] normals) {
+        int[] firstAt = new int[mesh.edges().size()]; // the corner where the first face at an edge has it, plus 1
+        for (int f = 0; f < mesh.faces().size(); f++) {
+            for (int i = 0; i < 3; i++) {
+                int edge = mesh.edgeAt(f, i);
+                if (firstAt[edge] == 0) {
+                    firstAt[edge] = f * 3 + i + 1;
+                    continue;
+                }
+                int other = firstAt[edge] - 1;
+                // The neighbour runs the other way along the edge.
+                mesh.faces().get(f).sharp()[i] = !sameNormal(normals, corners[f * 3 + i], corners[next(other)])
+                        || !sameNormal(normals, corners[next(f * 3 + i)], corners[other]);
+            }
+        }
+    }
+
+    /** The next corner of the same triangle. */
+    private static int next(int corner) {
+        return corner % 3 == 2 ? corner - 2 : corner + 1;
     }
 
     private static boolean sameNormal(float[] normals, int a, int b) {

@@ -1,11 +1,10 @@
 package com.simplerender.asset.polygon;
 
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 
 /**
  * The selected vertices, edges or faces of a {@link PolygonMesh}. Immutable. Only valid for the mesh it was made
@@ -20,7 +19,7 @@ public record MeshSelection(Kind kind, Set<Integer> elements) {
     }
 
     public MeshSelection {
-        elements = Set.copyOf(elements);
+        elements = elements instanceof ElementSet ? elements : new ElementSet(elements);
     }
 
     public static MeshSelection none(Kind kind) {
@@ -28,7 +27,9 @@ public record MeshSelection(Kind kind, Set<Integer> elements) {
     }
 
     public static MeshSelection all(Kind kind, PolygonMesh mesh) {
-        return new MeshSelection(kind, IntStream.range(0, count(kind, mesh)).boxed().collect(Collectors.toSet()));
+        BitSet all = new BitSet();
+        all.set(0, count(kind, mesh));
+        return new MeshSelection(kind, new ElementSet(all));
     }
 
     /** How many vertices, edges or faces a mesh has. */
@@ -70,19 +71,19 @@ public record MeshSelection(Kind kind, Set<Integer> elements) {
         if (kind == Kind.VERTEX) {
             return elements;
         }
-        Set<Integer> vertices = new HashSet<>();
+        BitSet vertices = new BitSet();
         for (int element : elements) {
             if (kind == Kind.EDGE) {
                 Edge edge = mesh.edges().get(element);
-                vertices.add(edge.a());
-                vertices.add(edge.b());
+                vertices.set(edge.a());
+                vertices.set(edge.b());
             } else {
                 for (int vertex : mesh.faces().get(element).vertices()) {
-                    vertices.add(vertex);
+                    vertices.set(vertex);
                 }
             }
         }
-        return vertices;
+        return new ElementSet(vertices);
     }
 
     /** The selected edges, those between selected vertices, or those around the selected faces. */
@@ -90,22 +91,22 @@ public record MeshSelection(Kind kind, Set<Integer> elements) {
         if (kind == Kind.EDGE) {
             return elements;
         }
-        Set<Integer> edges = new HashSet<>();
+        BitSet edges = new BitSet();
         if (kind == Kind.FACE) {
             for (int face : elements) {
                 for (int i = 0; i < mesh.faces().get(face).size(); i++) {
-                    edges.add(mesh.edgeAt(face, i));
+                    edges.set(mesh.edgeAt(face, i));
                 }
             }
-            return edges;
+            return new ElementSet(edges);
         }
         List<Edge> all = mesh.edges();
         for (int i = 0; i < all.size(); i++) {
             if (elements.contains(all.get(i).a()) && elements.contains(all.get(i).b())) {
-                edges.add(i);
+                edges.set(i);
             }
         }
-        return edges;
+        return new ElementSet(edges);
     }
 
     /** The selected faces, or those with all of their vertices or edges selected. */
@@ -113,7 +114,7 @@ public record MeshSelection(Kind kind, Set<Integer> elements) {
         if (kind == Kind.FACE || elements.isEmpty()) {
             return kind == Kind.FACE ? elements : Set.of();
         }
-        Set<Integer> faces = new HashSet<>();
+        BitSet faces = new BitSet();
         for (int f = 0; f < mesh.faces().size(); f++) {
             Face face = mesh.faces().get(f);
             boolean whole = true;
@@ -121,9 +122,9 @@ public record MeshSelection(Kind kind, Set<Integer> elements) {
                 whole = elements.contains(kind == Kind.VERTEX ? face.vertices()[i] : mesh.edgeAt(f, i));
             }
             if (whole) {
-                faces.add(f);
+                faces.set(f);
             }
         }
-        return faces;
+        return new ElementSet(faces);
     }
 }

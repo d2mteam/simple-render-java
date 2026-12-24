@@ -1,13 +1,15 @@
 package com.simplerender.asset.polygon;
 
+import com.simplerender.asset.polygon.MeshSelection.Kind;
 import com.simplerender.math.Vector3f;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeSet;
 
 /**
  * The part of a {@link Bevel} that does not depend on the width or the number of segments: where the corners of the
@@ -73,16 +75,8 @@ final class BevelCorners {
     // ---- What does not depend on the number of segments --------------------------------------
 
     private void build(Set<Integer> selected) {
-        List<List<EdgeUses.Use>> uses = EdgeUses.of(mesh);
-        List<List<EdgeUses.Use>> corners = new ArrayList<>(); // at every vertex
-        for (int v = 0; v < mesh.vertices().size(); v++) {
-            corners.add(new ArrayList<>(4));
-        }
-        for (int f = 0; f < mesh.faces().size(); f++) {
-            for (int i = 0; i < mesh.faces().get(f).size(); i++) {
-                corners.get(mesh.faces().get(f).vertices()[i]).add(new EdgeUses.Use(f, i));
-            }
-        }
+        EdgeUses uses = new EdgeUses(mesh);
+        Map<Integer, List<EdgeUses.Use>> corners = cornersAt(new MeshSelection(Kind.EDGE, selected).vertices(mesh));
         Set<Integer> bevelled = new HashSet<>();
         Map<Integer, List<EdgeUses.Use>> fans = new HashMap<>();
         for (int edge : selected.stream().sorted().toList()) {
@@ -107,10 +101,7 @@ final class BevelCorners {
         List<Integer> vertices = affected.stream().sorted().toList();
         Map<Integer, Integer> inner = new HashMap<>(); // the point of a corner, by its number among all corners
         Map<Long, Integer> slid = new HashMap<>();     // the point on a spoke, by vertex and edge
-        int[] first = new int[mesh.faces().size() + 1];
-        for (int f = 0; f < mesh.faces().size(); f++) {
-            first[f + 1] = first[f] + mesh.faces().get(f).size();
-        }
+        int[] first = mesh.corners().first();
         Map<Long, List<Vector3f>> wishes = new HashMap<>();
         for (int v : vertices) {
             for (EdgeUses.Use corner : fans.get(v)) {
@@ -121,7 +112,9 @@ final class BevelCorners {
             slid.put(key, points.size());
             points.add(new Point((int) (key >>> 32), MeshOperations.average(wishes.get(key)), false));
         });
-        draftFaces(affected, bevelled, inner, slid, first);
+        SortedSet<Integer> faces = new TreeSet<>();
+        affected.forEach(v -> corners.get(v).forEach(corner -> faces.add(corner.face())));
+        draftFaces(faces, affected, bevelled, inner, slid, first);
         for (int edge : bevelled.stream().sorted().toList()) {
             EdgeUses.Use f = uses.get(edge).get(0);
             EdgeUses.Use g = uses.get(edge).get(1);
@@ -134,6 +127,20 @@ final class BevelCorners {
                     pointAt(g.face(), g.corner(), bevelled, inner, slid, first)));
         }
         findHoles(vertices, fans);
+    }
+
+    /** For each of some vertices, the corners of the faces there. */
+    private Map<Integer, List<EdgeUses.Use>> cornersAt(Set<Integer> vertices) {
+        Map<Integer, List<EdgeUses.Use>> corners = new HashMap<>();
+        for (int f = 0; f < mesh.faces().size(); f++) {
+            for (int i = 0; i < mesh.faces().get(f).size(); i++) {
+                int vertex = mesh.faces().get(f).vertices()[i];
+                if (vertices.contains(vertex)) {
+                    corners.computeIfAbsent(vertex, v -> new ArrayList<>(4)).add(new EdgeUses.Use(f, i));
+                }
+            }
+        }
+        return corners;
     }
 
     private int start(EdgeUses.Use use) {
@@ -223,13 +230,11 @@ final class BevelCorners {
         return slid.get(spoke(face.vertices()[i], bevelled.contains(out(use)) ? in(use) : out(use)));
     }
 
-    private void draftFaces(Set<Integer> affected, Set<Integer> bevelled, Map<Integer, Integer> inner,
-            Map<Long, Integer> slid, int[] first) {
-        for (int f = 0; f < mesh.faces().size(); f++) {
+    /** @param faces all those that have an affected vertex */
+    private void draftFaces(SortedSet<Integer> faces, Set<Integer> affected, Set<Integer> bevelled,
+            Map<Integer, Integer> inner, Map<Long, Integer> slid, int[] first) {
+        for (int f : faces) {
             Face face = mesh.faces().get(f);
-            if (Arrays.stream(face.vertices()).noneMatch(affected::contains)) {
-                continue;
-            }
             List<Integer> corners = new ArrayList<>();
             List<Boolean> sharp = new ArrayList<>();
             boolean flat = face.isFlat();

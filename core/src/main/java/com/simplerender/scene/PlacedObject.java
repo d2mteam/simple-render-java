@@ -1,6 +1,8 @@
 package com.simplerender.scene;
 
 import com.simplerender.animation.Armature;
+import com.simplerender.animation.Binding;
+import com.simplerender.asset.MeshData;
 import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
 
@@ -35,19 +37,30 @@ public record PlacedObject(SceneObject object, float[] world, PlacedObject bones
 
     /**
      * The object as it looks at a time on the animation clock, with the mesh as the bones or clips have bent it.
-     * Asking again gives the same mesh as long as nothing has changed.
+     * Asking again gives the same mesh as long as nothing has changed. See also {@link Binding#bend}.
      */
     public PlacedObject shownAt(double seconds) {
-        return new PlacedObject(bones == null ? object.shownAt(seconds) : bent(), world, bones);
+        return at(seconds, true);
     }
 
-    private SceneObject bent() {
+    /** As {@link #shownAt}, for a view that must not stop, see {@link Binding#preview}. */
+    public PlacedObject previewAt(double seconds) {
+        return at(seconds, false);
+    }
+
+    private PlacedObject at(double seconds, boolean exactly) {
+        if (bones == null) {
+            return new PlacedObject(object.shownAt(seconds), world, null);
+        }
         ObjectContent.Mesh mesh = (ObjectContent.Mesh) content();
         Armature armature = ((ObjectContent.Bones) bones.content()).armature();
         try {
-            return object.withContent(mesh.withMesh(mesh.binding().bend(mesh.mesh(), armature, matrixInBones())));
+            float[] place = matrixInBones();
+            MeshData bent = exactly ? mesh.binding().bend(mesh.mesh(), armature, place)
+                    : mesh.binding().preview(mesh.mesh(), armature, place);
+            return new PlacedObject(object.withContent(mesh.withMesh(bent)), world, bones);
         } catch (ArithmeticException e) {
-            return object; // the bones are scaled to nothing
+            return this; // the bones are scaled to nothing
         }
     }
 
@@ -61,7 +74,8 @@ public record PlacedObject(SceneObject object, float[] world, PlacedObject bones
         }
         ObjectContent.Mesh shown = (ObjectContent.Mesh) shownAt(seconds).content();
         float[] matrix = Matrix4f.multiply(object.transform().matrix(), shown.localMatrix());
-        return object.withContent(new ObjectContent.Mesh(shown.mesh().still(), shown.material(), Matrix4f.identity()))
+        MeshData still = shown.mesh().withKey(null);
+        return object.withContent(new ObjectContent.Mesh(still, shown.material(), Matrix4f.identity()))
                 .withMatrix(matrix);
     }
 }

@@ -43,11 +43,13 @@ public record BoundingSphere(Vector3f center, float radius) {
     }
 
     /**
-     * As {@link #around}, but also with everywhere that the clips take the objects, judged by a few moments of each.
+     * As {@link #around}, but with meshes as their bones bend them, and with everywhere that the clips take the
+     * objects, judged by a few moments of each.
      */
     public static BoundingSphere ofMovement(List<PlacedObject> objects) {
         // Only the spheres are kept: the posed meshes of all moments together could take much memory.
-        List<BoundingSphere> spheres = new ArrayList<>(spheres(objects));
+        List<BoundingSphere> spheres = new ArrayList<>(
+                spheres(objects.stream().map(object -> object.bones() == null ? object : object.shownAt(0)).toList()));
         for (int i = 0; i < MOMENTS; i++) {
             for (PlacedObject object : objects) {
                 if (object.object().isAnimated()) {

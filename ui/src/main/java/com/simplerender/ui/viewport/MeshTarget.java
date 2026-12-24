@@ -15,6 +15,7 @@ import com.simplerender.scene.SceneObject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
@@ -23,6 +24,7 @@ final class MeshTarget extends PointTarget {
     private final Shape shape;
     private final PolygonMesh mesh; // the vertices that are moved, see Shape.cage
     private final MeshSelection selection;
+    private final Set<Integer> selected; // vertices
     private final Function<Edited<?>, SceneObject> withShape;
     private Inset inset; // made when it is first needed, like the two below
     private Bevel bevel;
@@ -42,6 +44,7 @@ final class MeshTarget extends PointTarget {
         this.shape = shape;
         this.mesh = shape.cage();
         this.selection = selection;
+        this.selected = selection.vertices(mesh);
         this.withShape = withShape;
     }
 
@@ -121,7 +124,7 @@ final class MeshTarget extends PointTarget {
     @Override
     protected SceneObject changed(UnaryOperator<Vector3f> change) {
         List<Vector3f> vertices = new ArrayList<>(mesh.vertices());
-        for (int vertex : selection.vertices(mesh)) {
+        for (int vertex : selected) {
             vertices.set(vertex, change.apply(vertices.get(vertex)));
         }
         return withShape.apply(new Edited<>(shape.withVertices(vertices), selection));

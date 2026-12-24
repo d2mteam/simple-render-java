@@ -11,15 +11,16 @@ import com.simplerender.ui.widget.StatusBar;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.Executor;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
-import javafx.scene.control.TitledPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
-import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
+import javafx.stage.Window;
 
 /**
  * The settings of one texture of a material in a small collapsed box: none, an image file or a
@@ -36,55 +37,54 @@ final class TextureEditor {
     private static final List<TextureMap> SINGLE_CHANNEL =
             List.of(TextureMap.METALLIC, TextureMap.ROUGHNESS, TextureMap.OCCLUSION, TextureMap.ALPHA);
     private static final List<Integer> RESOLUTIONS = List.of(64, 128, 256, 512, 1024, 2048);
+    /** The files that images were read from here. */
+    private static final Map<TextureData, String> FILES = new WeakHashMap<>();
 
     private final TextureMap map;
     private final Form<MaterialData> material;
     private final LatestRunner runner;
     private final StatusBar status;
-    private final TitledPane pane = new TitledPane();
     private ProceduralTexture requested; // the newest pattern settings, until their picture has arrived
-    private String imageName = "image";
 
-    TextureEditor(Form<MaterialData> parent, TextureMap map, Executor executor, StatusBar status) {
+    TextureEditor(Form<MaterialData> material, TextureMap map, Executor executor, StatusBar status) {
         this.map = map;
+        this.material = material;
         this.status = status;
-        runner = new LatestRunner(executor, error -> status.showError("Could not make the texture", error));
-        VBox content = new VBox();
-        content.getStyleClass().add("section-content");
-        pane.setContent(content);
-        pane.setExpanded(false);
-        pane.setAnimated(false);
-        material = parent.into(content);
-        parent.node(pane, value -> { });
-        build();
+        runner = new LatestRunner(executor, error -> {
+            requested = null;
+            material.refresh(); // shows the real state again
+            status.showError("Could not make the texture", error);
+        });
+        material.section(value -> Names.of(map) + ": " + Names.of(sourceOf(value)), false, value -> true,
+                this::addRows);
     }
 
-    private void build() {
+    private void addRows(Form<MaterialData> rows) {
         ComboBox<Source> source = Form.combo(List.of(Source.values()));
         boolean[] showing = { false };
         source.valueProperty().addListener((observable, old, chosen) -> {
             if (!showing[0] && chosen != null) {
-                choose(chosen);
+                choose(chosen, source.getScene().getWindow());
             }
         });
-        material.add("Source", source, value -> {
+        rows.add("Source", source, value -> {
             showing[0] = true;
             source.setValue(sourceOf(value));
             showing[0] = false;
-            pane.setText(Names.of(map) + ": " + Names.of(source.getValue()));
         });
 
         Label file = new Label();
         Button choose = new Button("Choose…");
-        choose.setOnAction(event -> chooseImage());
+        choose.setOnAction(event -> chooseImage(choose.getScene().getWindow()));
         HBox fileBox = new HBox(6, file, choose);
         HBox.setHgrow(file, Priority.ALWAYS);
-        material.add("File", fileBox, value -> file.setText(imageName))
+        rows.add("File", fileBox, value -> file.setText(value.texture(map)
+                .map(slot -> FILES.get(slot.texture())).orElse("image")))
                 .showIf(value -> sourceOf(value) == Source.IMAGE);
 
-        addPatternRows();
+        addPatternRows(rows);
 
-        Form<TextureSlot> slot = material.focus(value -> value.texture(map).orElse(null),
+        Form<TextureSlot> slot = rows.focus(value -> value.texture(map).orElse(null),
                 (value, edited) -> value.withTexture(map, edited));
         slot.numbers("Tiling", 2, 0.01, 3, s -> new double[] { s.uvTransform().tilingU(), s.uvTransform().tilingV() },
                 (s, n) -> s.withUvTransform(new UvTransform(s.uvTransform().offsetU(), s.uvTransform().offsetV(),
@@ -101,9 +101,9 @@ final class TextureEditor {
         }
     }
 
-    private void addPatternRows() {
+    private void addPatternRows(Form<MaterialData> rows) {
         // Edits of pattern settings go through the background runner instead of straight into the material.
-        Form<ProceduralTexture> pattern = material.derive(
+        Form<ProceduralTexture> pattern = rows.derive(
                 () -> requested != null ? requested : material.value() == null ? null
                         : material.value().texture(map).map(TextureSlot::generator).orElse(null),
                 this::generate, name -> runner.afterNewest(() -> material.done(name)));
@@ -125,7 +125,7 @@ final class TextureEditor {
 
     // ---- Choosing what the texture is -------------------------------------------------------
 
-    private void choose(Source chosen) {
+    private void choose(Source chosen, Window window) {
         switch (chosen) {
             case NONE -> {
                 requested = null;
@@ -133,7 +133,7 @@ final class TextureEditor {
                 material.set(material.value().withTexture(map, null));
                 material.done("Remove texture");
             }
-            case IMAGE -> chooseImage();
+            case IMAGE -> chooseImage(window);
             default -> {
                 generate(ProceduralTexture.defaults(ProceduralTexture.Kind.valueOf(chosen.name())));
                 runner.afterNewest(() -> material.done("Texture"));
@@ -142,12 +142,12 @@ final class TextureEditor {
         material.refresh(); // shows the real state again if nothing was chosen
     }
 
-    private void chooseImage() {
+    private void chooseImage(Window window) {
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Choose an image for " + Names.of(map).toLowerCase());
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Images", "*.png", "*.jpg", "*.jpeg",
                 "*.bmp", "*.gif"));
-        File file = chooser.showOpenDialog(pane.getScene().getWindow());
+        File file = chooser.showOpenDialog(window);
         if (file == null) {
             return;
         }
@@ -155,10 +155,10 @@ final class TextureEditor {
         status.show("Loading " + path.getFileName() + "…");
         requested = null;
         runner.submit(() -> TextureData.load(path, map.colorSpace()), data -> {
-            imageName = path.getFileName().toString();
+            FILES.put(data, path.getFileName().toString());
             put(data, null);
             material.done("Texture image");
-            status.show("Loaded " + imageName);
+            status.show("Loaded " + path.getFileName());
         });
     }
 
