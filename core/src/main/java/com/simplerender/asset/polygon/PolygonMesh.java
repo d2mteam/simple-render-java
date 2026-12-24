@@ -46,7 +46,11 @@ public final class PolygonMesh implements Shape {
 
     /** The polygons that a mesh was made from; for any other mesh, its triangles. */
     public static PolygonMesh of(MeshData mesh) {
-        return mesh.shape() instanceof PolygonMesh polygons ? polygons : MeshDataConverter.toPolygons(mesh);
+        return switch (mesh.shape()) {
+            case PolygonMesh polygons -> polygons;
+            case ModifiedMesh modified -> modified.applied();
+            case null, default -> MeshDataConverter.toPolygons(mesh);
+        };
     }
 
     @Override
@@ -103,6 +107,12 @@ public final class PolygonMesh implements Shape {
     /** The number of the edge from a corner of a face to the next one. */
     public int edgeAt(int face, int corner) {
         return findEdges().ofFace[face][corner];
+    }
+
+    /** For a mesh whose maker already knows its edges, numbered as {@link #edges} and {@link #edgeAt} give them. */
+    PolygonMesh withEdges(List<Edge> all, int[][] ofFace) {
+        edges = new Edges(List.copyOf(all), ofFace);
+        return this;
     }
 
     private Edges findEdges() {

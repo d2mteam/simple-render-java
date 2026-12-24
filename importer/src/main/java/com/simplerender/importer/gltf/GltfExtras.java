@@ -13,6 +13,7 @@ import com.simplerender.asset.TextureColorSpace;
 import com.simplerender.asset.TextureData;
 import com.simplerender.asset.node.NodeValue;
 import com.simplerender.asset.polygon.Face;
+import com.simplerender.asset.polygon.ModifiedMesh;
 import com.simplerender.asset.polygon.PolygonMesh;
 import com.simplerender.asset.spline.Spline;
 import com.simplerender.math.Vector3f;
@@ -60,6 +61,10 @@ final class GltfExtras {
     private record Polygons(float[] vertices, int[] sizes, int[] corners, float[] uvs, int[] sharp) {
     }
 
+    /** The modifiers of a {@link ModifiedMesh}; its base is kept as polygons. */
+    private record Modifiers(boolean mirrorX, boolean mirrorY, boolean mirrorZ, int subdivision) {
+    }
+
     private GltfExtras() {
     }
 
@@ -73,6 +78,10 @@ final class GltfExtras {
             content.add("spline", gson.toJsonTree(spline));
         } else if (shape instanceof PolygonMesh mesh) {
             content.add("polygons", gson.toJsonTree(flatten(mesh)));
+        } else if (shape instanceof ModifiedMesh modified) {
+            content.add("polygons", gson.toJsonTree(flatten(modified.base())));
+            content.add("modifiers", gson.toJsonTree(new Modifiers(modified.mirrorX(), modified.mirrorY(),
+                    modified.mirrorZ(), modified.subdivision())));
         } else {
             return null;
         }
@@ -93,7 +102,16 @@ final class GltfExtras {
             require(isGrid && spline.interpolation() != null && spline.resolution() >= 1);
             return spline;
         }
-        return content.has("polygons") ? unflatten(gson.fromJson(content.get("polygons"), Polygons.class)) : null;
+        if (!content.has("polygons")) {
+            return null;
+        }
+        PolygonMesh polygons = unflatten(gson.fromJson(content.get("polygons"), Polygons.class));
+        if (!content.has("modifiers")) {
+            return polygons;
+        }
+        Modifiers modifiers = gson.fromJson(content.get("modifiers"), Modifiers.class);
+        return new ModifiedMesh(polygons, modifiers.mirrorX(), modifiers.mirrorY(), modifiers.mirrorZ(),
+                modifiers.subdivision()).simplified();
     }
 
     private static Polygons flatten(PolygonMesh mesh) {

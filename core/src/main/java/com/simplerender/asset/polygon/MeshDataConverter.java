@@ -140,7 +140,7 @@ final class MeshDataConverter {
     // ---- UVs for faces without any ----------------------------------------------------------
 
     /** How much of an image the faces that have UVs show on one unit of length, on average. */
-    private static float imageScale(PolygonMesh mesh) {
+    static float imageScale(PolygonMesh mesh) {
         double surface = 0;
         double image = 0;
         for (Face face : mesh.faces()) {
@@ -160,7 +160,7 @@ final class MeshDataConverter {
         return surface > 0 && image > 0 ? (float) Math.sqrt(image / surface) : 1.0f;
     }
 
-    private static float[] projectedUvs(PolygonMesh mesh, Face face, float scale) {
+    static float[] projectedUvs(PolygonMesh mesh, Face face, float scale) {
         Vector3f normal = mesh.area(face);
         float x = Math.abs(normal.x());
         float y = Math.abs(normal.y());

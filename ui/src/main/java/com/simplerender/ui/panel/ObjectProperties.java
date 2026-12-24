@@ -94,6 +94,7 @@ final class ObjectProperties {
         switch (object.content()) {
             case ObjectContent.Mesh mesh -> {
                 SplineRows.addTo(form);
+                ModifierRows.addTo(form);
                 MaterialRows.addTo(form, executor, status, openNodes);
             }
             case ObjectContent.Lamp lamp -> LightRows.addTo(form);

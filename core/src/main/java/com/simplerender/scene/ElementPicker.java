@@ -55,6 +55,7 @@ public final class ElementPicker {
     private final SceneObject edited;
     private final PolygonMesh mesh;
     private final boolean seeThrough;
+    private final List<float[]> copies;
     private final float[] places; // x, y, w of every vertex, see ViewMapping.matrix()
 
     /**
@@ -65,6 +66,16 @@ public final class ElementPicker {
      */
     public ElementPicker(ViewMapping view, List<SceneObject> objects, SceneObject edited, PolygonMesh mesh,
             boolean seeThrough) {
+        this(view, objects, edited, mesh, seeThrough, List.of());
+    }
+
+    /**
+     * @param copies matrices from the mesh to places where it is shown again, as by a mirror: they hide what is behind
+     *               them, but cannot be selected there
+     */
+    public ElementPicker(ViewMapping view, List<SceneObject> objects, SceneObject edited, PolygonMesh mesh,
+            boolean seeThrough, List<float[]> copies) {
+        this.copies = copies;
         this.view = view;
         this.objects = objects;
         this.edited = edited;
@@ -186,6 +197,9 @@ public final class ElementPicker {
                 drawOther(image, object, other);
             }
         }
+        if (!isTransparent((ObjectContent.Mesh) edited.content())) {
+            copies.forEach(copy -> drawCopy(image, copy));
+        }
         // Everything can be seen through a transparent mesh, but clicking on it still selects its front.
         ObjectContent.Mesh content = (ObjectContent.Mesh) edited.content();
         if (kind == Kind.FACE || !isTransparent(content)) {
@@ -200,6 +214,24 @@ public final class ElementPicker {
             }
         }
         return image;
+    }
+
+    private void drawCopy(DepthImage image, float[] copy) {
+        float[] model = Matrix4f.multiply(edited.modelMatrix(), copy);
+        float[] matrix = Matrix4f.multiply(view.matrix(), model);
+        float[] projected = new float[mesh.vertices().size() * 3];
+        for (int v = 0; v < mesh.vertices().size(); v++) {
+            Vector3f p = mesh.vertices().get(v);
+            project(matrix, p.x(), p.y(), p.z(), projected, v * 3);
+        }
+        DepthImage.Sides sides = new DepthImage.Sides(Matrix4f.isMirroring(model),
+                ((ObjectContent.Mesh) edited.content()).material().doubleSided());
+        PolygonMesh.Triangles triangles = mesh.triangles();
+        for (int t = 0; t < triangles.faces().length; t++) {
+            int[] corners = mesh.faces().get(triangles.faces()[t]).vertices();
+            image.draw(projected, corners[triangles.corners()[t * 3]], corners[triangles.corners()[t * 3 + 1]],
+                    corners[triangles.corners()[t * 3 + 2]], DepthImage.NOTHING, sides);
+        }
     }
 
     private void drawOther(DepthImage image, SceneObject object, ObjectContent.Mesh content) {

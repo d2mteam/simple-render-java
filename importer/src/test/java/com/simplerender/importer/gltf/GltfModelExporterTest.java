@@ -11,6 +11,7 @@ import com.simplerender.asset.PrimitiveMeshes;
 import com.simplerender.asset.TextureMap;
 import com.simplerender.asset.node.MaterialNodes;
 import com.simplerender.asset.polygon.Face;
+import com.simplerender.asset.polygon.ModifiedMesh;
 import com.simplerender.asset.polygon.PolygonMesh;
 import com.simplerender.asset.spline.PrimitiveSplines;
 import com.simplerender.importer.ModelImporters;
@@ -38,15 +39,22 @@ class GltfModelExporterTest {
         MaterialData denim = MaterialPreset.DENIM.material();
         MaterialData withNodes = denim.with(m -> m.nodes = MaterialNodes.fromMaterial(denim));
         float[] slanted = Transform.IDENTITY.withRotation(new Vector3f(0, 0, 45)).matrix();
+        ModifiedMesh smooth = ModifiedMesh.of(PolygonMesh.of(PrimitiveMeshes.cube(1))).withMirror(1, true)
+                .withSubdivision(2);
         List<SceneObject> saved = List.of(
                 SceneObject.mesh("Bình", PrimitiveSplines.vase().toMeshData(), denim, null).withTransform(PLACE),
-                SceneObject.mesh("Cube", PrimitiveMeshes.cube(1), withNodes, slanted).withTransform(PLACE));
+                SceneObject.mesh("Cube", PrimitiveMeshes.cube(1), withNodes, slanted).withTransform(PLACE),
+                SceneObject.mesh("Smooth", smooth.toMeshData(), MaterialData.DEFAULT, null));
         Path file = dir.resolve("saved.glb");
         GltfModelExporter.export(saved, file);
         List<SceneObject> opened = new ModelImporters().load(file);
 
-        assertEquals(2, opened.size());
-        for (int i = 0; i < 2; i++) {
+        assertEquals(3, opened.size());
+        ModifiedMesh again = (ModifiedMesh) mesh(opened.get(2)).shape();
+        assertEquals(List.of(false, true, false, 2),
+                List.of(again.mirrorX(), again.mirrorY(), again.mirrorZ(), again.subdivision()));
+        assertEquals(smooth.base().vertices(), again.base().vertices());
+        for (int i = 0; i < 3; i++) {
             assertEquals(saved.get(i).name(), opened.get(i).name());
             assertArrayEquals(saved.get(i).modelMatrix(), opened.get(i).modelMatrix(), 1e-5f);
             assertArrayEquals(mesh(saved.get(i)).positions(), mesh(opened.get(i)).positions());

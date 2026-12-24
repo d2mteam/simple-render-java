@@ -7,6 +7,7 @@ import com.simplerender.asset.polygon.Inset;
 import com.simplerender.asset.polygon.MeshOperations;
 import com.simplerender.asset.polygon.MeshSelection;
 import com.simplerender.asset.polygon.MeshSelection.Kind;
+import com.simplerender.asset.polygon.ModifiedMesh;
 import com.simplerender.asset.polygon.PolygonMesh;
 import com.simplerender.asset.spline.Spline;
 import com.simplerender.asset.spline.SplineOperations;
@@ -37,7 +38,7 @@ import java.util.WeakHashMap;
  */
 final class MeshEditor {
     /** With more triangles, the shape could not follow the mouse, and every undo step would need much memory. */
-    private static final int MAX_TRIANGLES = 200_000;
+    private static final int MAX_TRIANGLES = ModifiedMesh.MAX_TRIANGLES;
 
     private final Document document;
     private final StatusBar status;
@@ -96,7 +97,7 @@ final class MeshEditor {
             status.show("Select a mesh to edit its shape");
             return;
         }
-        int triangles = content.mesh().indexBuffer().limit() / 3;
+        int triangles = ModifiedMesh.editedTriangles(content.mesh());
         if (triangles > MAX_TRIANGLES && !(content.mesh().shape() instanceof Spline)) {
             status.show(wanted.name() + " has " + triangles + " triangles; Edit Mode only works with up to "
                     + MAX_TRIANGLES);
@@ -151,13 +152,19 @@ final class MeshEditor {
         refresh();
     }
 
-    /** Something that was not made here. If only the settings of a spline were changed, its points stay selected. */
+    /**
+     * Something that was not made here. If only the settings of a spline or the modifiers of a mesh were changed,
+     * what was selected stays selected.
+     */
     private Edited<?> firstVersion(MeshData data) {
         if (data.shape() instanceof Spline spline) {
             boolean samePoints = shape instanceof Spline old && old.points().size() == spline.points().size();
             return new Edited<>(spline, samePoints ? selection : MeshSelection.none(Kind.VERTEX));
         }
-        return new Edited<>(PolygonMesh.of(data), MeshSelection.none(selection.kind()));
+        Shape made = data.shape() instanceof ModifiedMesh modified ? modified : PolygonMesh.of(data);
+        boolean sameCage = mesh != null && made.cage().vertices().equals(mesh.vertices())
+                && made.cage().faces().size() == mesh.faces().size();
+        return new Edited<>(made, sameCage ? selection : MeshSelection.none(selection.kind()));
     }
 
     private void refresh() {
@@ -207,7 +214,8 @@ final class MeshEditor {
     }
 
     private ElementPicker picker(ViewMapping view) {
-        return new ElementPicker(view, document.objects(), object, mesh, isSpline());
+        return new ElementPicker(view, document.objects(), object, mesh, isSpline(),
+                shape instanceof ModifiedMesh modified ? modified.reflections() : List.of());
     }
 
     private void select(MeshSelection wanted) {
@@ -266,6 +274,10 @@ final class MeshEditor {
 
     /** Changes the shading of the selected faces, or without any, of all of them. */
     void shade(boolean smooth) {
+        if (shape instanceof ModifiedMesh modified && modified.subdivision() > 0) {
+            status.show("A subdivided mesh is always smooth. Set Subdivision to 0 in the Object tab to shade it");
+            return;
+        }
         Set<Integer> faces = selection.faces(mesh);
         if (faces.isEmpty()) {
             faces = MeshSelection.all(Kind.FACE, mesh).elements();
@@ -285,9 +297,17 @@ final class MeshEditor {
 
     /** An object with another shape. {@link #documentChanged} takes over the selection once it is in the document. */
     private SceneObject withShape(SceneObject original, Edited<?> edited) {
-        MeshData data = edited.shape().toMeshData();
-        versions.put(data, edited);
+        Edited<?> version = keepingModifiers(original, edited);
+        MeshData data = version.shape().toMeshData();
+        versions.put(data, version);
         return original.withContent(((ObjectContent.Mesh) original.content()).withMesh(data));
+    }
+
+    /** The tools work on polygons; the modifiers of a mesh stay on top of what they make. */
+    private static Edited<?> keepingModifiers(SceneObject original, Edited<?> edited) {
+        return meshOf(original).shape() instanceof ModifiedMesh modified
+                && edited.shape() instanceof PolygonMesh polygons
+                ? new Edited<>(modified.withBase(polygons), edited.selection()) : edited;
     }
 
     // ---- Changes that go on with the mouse --------------------------------------------------

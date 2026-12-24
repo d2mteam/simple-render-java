@@ -1,5 +1,6 @@
 package com.simplerender.asset;
 
+import com.simplerender.asset.polygon.ModifiedMesh;
 import com.simplerender.asset.polygon.PolygonMesh;
 import com.simplerender.math.Vector3f;
 import java.nio.FloatBuffer;
@@ -135,7 +136,9 @@ public final class MeshData {
     /** Roughly how much memory the mesh takes, with its shape. */
     public long bytes() {
         int triangles = indices.length / 3;
-        return vertexCount() * 64L + triangles * 12L + (shape instanceof PolygonMesh ? triangles * 250L : 0L);
+        long polygons = shape instanceof PolygonMesh ? triangles
+                : shape instanceof ModifiedMesh modified ? modified.base().faces().size() * 2L : 0;
+        return vertexCount() * 64L + triangles * 12L + polygons * 250L;
     }
 
     /** Centre of the bounding sphere, in the mesh's local space. */
