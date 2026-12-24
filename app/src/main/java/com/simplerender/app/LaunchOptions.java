@@ -53,6 +53,14 @@ record LaunchOptions(EngineConfig engineConfig, Path modelPath, Path projectPath
                 config = config.withMaxFrames(DEFAULT_EXPORT_FRAMES);
             }
         }
+        String samples = values.remove("--samples");
+        if (isSet(samples)) {
+            if (config.exportFile() == null) {
+                logger.warn("--samples only works together with --export");
+            } else {
+                config = config.withExportSamples(Math.max(Integer.parseInt(samples.trim()), 0));
+            }
+        }
         String model = values.remove("--model");
         String project = values.remove("--project");
         String clip = values.remove("--clip");

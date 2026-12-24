@@ -1,5 +1,6 @@
 package com.simplerender.render;
 
+import com.simplerender.asset.HdrImage;
 import com.simplerender.render.gl.GlContext;
 import com.simplerender.render.gl.RenderTarget;
 import com.simplerender.render.gl.RenderTargetPool;
@@ -70,6 +71,28 @@ public final class Renderer implements AutoCloseable {
         particlePass.render(scene, sceneTarget);
         postProcessPass.render(sceneTarget, finalTarget, scene.camera(), postProcessSettings);
         editOverlayPass.render(scene.editOverlay(), scene.camera(), sceneTarget, finalTarget);
+        readBack(output);
+        pool.endFrame();
+        scenePass.endFrame();
+        resources.endFrame();
+    }
+
+    /**
+     * Like {@link #render}, but with the colours of a path traced picture of the same scene and size: the scene is
+     * drawn for its depth, then come the particles and the effects. Ambient occlusion and anti-aliasing are left
+     * out, as the traced picture has both.
+     */
+    public void renderTraced(SceneSnapshot scene, HdrImage traced, FrameListener output) {
+        PostProcessSettings settings = postProcessSettings.copy();
+        settings.ssao = false;
+        settings.antiAliasing = false;
+        scenePass.render(scene, sceneTarget);
+        scenePass.renderSeeThrough(scene, sceneTarget); // for the depth of glass
+        TracedPicturePass.render(traced, sceneTarget);
+        particlePass.render(scene, sceneTarget);
+        postProcessPass.forgetPreviousFrame(); // no motion blur: the picture stands for one moment
+        postProcessPass.render(sceneTarget, finalTarget, scene.camera(), settings);
+        postProcessPass.forgetPreviousFrame();
         readBack(output);
         pool.endFrame();
         scenePass.endFrame();

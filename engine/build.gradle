@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     api project(':core')
+    api project(':trace') // for the settings of traced pictures
     // "implementation" keeps the renderer off the UI's compile classpath.
     implementation project(':render')
     implementation 'org.slf4j:slf4j-api:2.0.13'

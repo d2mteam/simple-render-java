@@ -1,17 +1,24 @@
 package com.simplerender.engine;
 
+import com.simplerender.asset.HdrImage;
+import com.simplerender.render.FrameListener;
 import com.simplerender.render.Renderer;
 import com.simplerender.render.ShaderLibrary;
 import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.Scene;
 import com.simplerender.scene.SceneSnapshot;
+import com.simplerender.trace.PathTracer;
+import com.simplerender.trace.TraceSettings;
 import java.io.IOException;
 import java.util.List;
 import java.util.Queue;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.DoubleConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -29,6 +36,7 @@ import org.slf4j.LoggerFactory;
  *   <li>{@code request...} methods only record the latest wish; the render thread picks it
  *       up at the start of the next frame. No GL call ever happens on the caller's thread.</li>
  *   <li>{@link #capture} works the same way and returns a future.</li>
+ *   <li>{@link #trace} path traces on threads of its own; only the last steps run on the render thread.</li>
  *   <li>{@link #scene()} is thread-safe.</li>
  * </ul>
  */
@@ -44,7 +52,8 @@ public final class Engine {
     private record Size(int width, int height) {
     }
 
-    private record Capture(Size size, CompletableFuture<CapturedImage> result) {
+    /** @param traced the path traced colours of {@code scene}, or {@code null} to draw the scene as it is then */
+    private record Capture(Size size, SceneSnapshot scene, HdrImage traced, CompletableFuture<CapturedImage> result) {
     }
 
     private final EngineConfig config;
@@ -137,15 +146,51 @@ public final class Engine {
      * @param width  1 to {@value #MAX_CAPTURE_SIZE} pixels, like {@code height}
      */
     public CompletableFuture<CapturedImage> capture(int width, int height) {
+        checkPictureSize(width, height);
+        CompletableFuture<CapturedImage> result = new CompletableFuture<>();
+        offer(new Capture(new Size(width, height), null, null, result));
+        return result;
+    }
+
+    /**
+     * Like {@link #capture}, but path traced, which takes from seconds to hours. The picture shows the scene as it is
+     * now, however it changes meanwhile; the view goes on. Cancelling the future stops the work.
+     *
+     * @param progress gets the part of the tracing that is done, from 0 to 1, on threads of the tracer
+     */
+    public CompletableFuture<CapturedImage> trace(int width, int height, TraceSettings settings,
+            DoubleConsumer progress) {
+        checkPictureSize(width, height);
+        SceneSnapshot snapshot = scene.snapshot().withoutEditOverlay();
+        CompletableFuture<CapturedImage> result = new CompletableFuture<>();
+        Thread thread = new Thread(() -> {
+            try {
+                HdrImage picture = PathTracer.render(snapshot, width, height, settings, progress,
+                        () -> result.isDone() || !running);
+                offer(new Capture(new Size(width, height), snapshot, picture, result));
+            } catch (CancellationException e) {
+                result.completeExceptionally(running ? e : new IllegalStateException("The engine is not running"));
+            } catch (RuntimeException | OutOfMemoryError e) {
+                result.completeExceptionally(e);
+            }
+        }, "path-tracer");
+        thread.setDaemon(true);
+        thread.start();
+        return result;
+    }
+
+    /** Throws an {@link IllegalArgumentException} that says what is wrong if there cannot be such a picture. */
+    public static void checkPictureSize(int width, int height) {
         if (Math.min(width, height) < 1 || Math.max(width, height) > MAX_CAPTURE_SIZE) {
             throw new IllegalArgumentException("Picture size " + width + " x " + height + " is not possible");
         }
-        CompletableFuture<CapturedImage> result = new CompletableFuture<>();
-        requestedCaptures.add(new Capture(new Size(width, height), result));
+    }
+
+    private void offer(Capture capture) {
+        requestedCaptures.add(capture);
         if (!running) {
             cancelCaptures(); // the render thread is gone, or was never there
         }
-        return result;
     }
 
     // ---- Render thread ----------------------------------------------------------------------
@@ -157,6 +202,7 @@ public final class Engine {
             long previousFrameStart = System.nanoTime();
             int frameCount = 0;
             boolean finished = false;
+            CompletableFuture<CapturedImage> tracedExport = null;
             logger.info("Render loop started");
             while (running) {
                 long frameStart = System.nanoTime();
@@ -176,7 +222,15 @@ public final class Engine {
                 if (frameCountStart.isDone()) {
                     frameCount++;
                 }
-                if (config.maxFrames() > 0 && frameCount >= config.maxFrames()) {
+                boolean enough = config.maxFrames() > 0 && frameCount >= config.maxFrames();
+                if (enough && config.exportFile() != null && config.exportSamples() > 0) {
+                    // The view goes on while the picture is traced.
+                    if (tracedExport == null) {
+                        tracedExport = traceExport();
+                    }
+                    enough = tracedExport.isDone();
+                }
+                if (enough) {
                     logger.info("Rendered {} frames, stopping", frameCount);
                     finished = true;
                     break;
@@ -184,7 +238,11 @@ public final class Engine {
                 sleepUntil(frameStart + frameBudgetNanos);
             }
             if (finished && config.exportFile() != null) {
-                export(renderer, scene.snapshot());
+                if (tracedExport == null) {
+                    export(renderer, scene.snapshot());
+                } else {
+                    save(tracedExport.join());
+                }
             }
         } catch (Throwable t) {
             failure = t;
@@ -217,7 +275,22 @@ public final class Engine {
     private void export(Renderer renderer, SceneSnapshot snapshot) throws IOException {
         CompletableFuture<CapturedImage> picture = capture(EXPORT_WIDTH, EXPORT_HEIGHT);
         renderCaptures(renderer, snapshot);
-        picture.join().savePng(config.exportFile());
+        save(picture.join());
+    }
+
+    private CompletableFuture<CapturedImage> traceExport() {
+        AtomicInteger next = new AtomicInteger(10);
+        return trace(EXPORT_WIDTH, EXPORT_HEIGHT, new TraceSettings(config.exportSamples(), true), progress -> {
+            int percent = (int) (progress * 100);
+            if (percent >= next.get()) {
+                next.set(percent / 10 * 10 + 10);
+                logger.info("Path tracing: {} %", percent);
+            }
+        });
+    }
+
+    private void save(CapturedImage picture) throws IOException {
+        picture.savePng(config.exportFile());
         logger.info("Saved {}", config.exportFile());
     }
 
@@ -228,8 +301,15 @@ public final class Engine {
             CompletableFuture<CapturedImage> result = capture.result();
             try {
                 renderer.resize(capture.size().width(), capture.size().height());
-                renderer.render(plain,
-                        (pixels, width, height) -> result.complete(CapturedImage.copyOf(pixels, width, height)));
+                FrameListener keep =
+                        (pixels, width, height) -> result.complete(CapturedImage.copyOf(pixels, width, height));
+                if (result.isDone()) {
+                    continue; // cancelled
+                } else if (capture.traced() == null) {
+                    renderer.render(plain, keep);
+                } else {
+                    renderer.renderTraced(capture.scene(), capture.traced(), keep);
+                }
             } catch (RuntimeException | OutOfMemoryError e) {
                 result.completeExceptionally(e); // too large, probably; the view goes on
             } finally {

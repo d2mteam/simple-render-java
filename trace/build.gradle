@@ -1,0 +1,9 @@
+plugins {
+    id 'java-library'
+}
+
+// Path tracing on the CPU. It sees only core: no OpenGL, and nothing of the renderer that draws the view.
+dependencies {
+    api project(':core')
+    implementation 'org.slf4j:slf4j-api:2.0.13'
+}

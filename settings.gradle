@@ -4,9 +4,11 @@ rootProject.name = 'simple-render'
 // direction does not compile:
 //
 //   app ──► ui ──► engine ──► render ──► core
+//            │        └─────► trace ─────┤
 //            └───► importer ─────────────┘
 include 'core'                  // plain data: meshes, materials, textures, lights, particles, scene
 include 'render'                // draws a scene snapshot with OpenGL
+include 'trace'                 // draws a scene snapshot by path tracing on the CPU, for exported pictures
 include 'engine'                // owns the render thread; the only rendering API the UI may call
 include 'importer'              // reads model files: OBJ + MTL, glTF / GLB
 include 'ui'                    // JavaFX editor
