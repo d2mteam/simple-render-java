@@ -3,9 +3,9 @@ package com.simplerender.ui;
 import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.MeshData;
 import com.simplerender.asset.PrimitiveMeshes;
+import com.simplerender.asset.spline.PrimitiveSplines;
 import com.simplerender.particle.EmitterPreset;
 import com.simplerender.scene.Light;
-import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
 import com.simplerender.scene.Transform;
 import com.simplerender.ui.edit.Document;
@@ -29,6 +29,14 @@ final class AddMenu {
         mesh(meshes, "Cylinder", () -> PrimitiveMeshes.cylinder(0.5f, 1.0f), 0.5f);
         mesh(meshes, "Torus", () -> PrimitiveMeshes.torus(0.5f, 0.15f), 0.15f);
 
+        Menu curves = new Menu("Curve");
+        mesh(curves, "Curve", () -> PrimitiveSplines.curve().toMeshData(), 0.0f);
+        mesh(curves, "Circle", () -> PrimitiveSplines.circle().toMeshData(), 0.0f);
+
+        Menu patches = new Menu("Patch");
+        mesh(patches, "Patch", () -> PrimitiveSplines.patch().toMeshData(), 0.02f);
+        mesh(patches, "Vase", () -> PrimitiveSplines.vase().toMeshData(), 0.0f);
+
         Menu lights = new Menu("Light");
         light(lights, "Sun", Light.Type.SUN, 4.0f);
         light(lights, "Point", Light.Type.POINT, 2.5f);
@@ -41,7 +49,7 @@ final class AddMenu {
             item(particles, name, () -> SceneObject.emitter(document.uniqueName(name, List.of()),
                     Transform.at(0.0f, 0.05f, 0.0f), preset.settings()));
         }
-        button.getItems().addAll(meshes, lights, particles);
+        button.getItems().addAll(meshes, curves, patches, lights, particles);
     }
 
     MenuButton node() {

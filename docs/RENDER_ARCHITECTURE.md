@@ -20,11 +20,11 @@ app ──► ui ──► engine ──► render ──► core
 
 | Module | Nội dung chính | Được dùng |
 | --- | --- | --- |
-| `core` | `math` (`Vector3f`, `Matrix4f`, `Rotations`, `Ray`), `asset` (`MeshData`, `MaterialData`, `MaterialPreset`, `TextureData`, `ProceduralTexture`, `HdrImage`, `PrimitiveMeshes`), `asset.node` (`NodeGraph`, `ShaderNode`, `NodeType`, `MaterialNodes`), `particle` (`EmitterSettings`, `ParticleSystem`), `scene` (`Scene`, `SceneObject`, `Light`, `Environment`, `Camera`, `Picker`, `PostProcessSettings`) | slf4j |
+| `core` | `math` (`Vector3f`, `Matrix4f`, `Rotations`, `Ray`), `asset` (`MeshData`, `Shape`, `MaterialData`, `MaterialPreset`, `TextureData`, `ProceduralTexture`, `HdrImage`, `PrimitiveMeshes`), `asset.node` (`NodeGraph`, `ShaderNode`, `NodeType`, `MaterialNodes`), `asset.polygon` (`PolygonMesh`, `MeshOperations`, `MeshSelection`), `asset.spline` (`Spline`, `Interpolation`, `SplineOperations`), `particle` (`EmitterSettings`, `ParticleSystem`), `scene` (`Scene`, `SceneObject`, `Light`, `Environment`, `Camera`, `Picker`, `ElementPicker`, `PostProcessSettings`) | slf4j |
 | `render` | `Renderer` và các pass, `render.gl` (wrapper OpenGL mỏng), `render.nodes` (sinh GLSL từ node), shader GLSL | `core`, LWJGL |
 | `engine` | `Engine`, `EngineHost`, `EngineConfig`, `CapturedImage` | `core`; `render` chỉ là `implementation` nên UI không thấy |
 | `importer` | `ModelImporters` (chọn importer theo đuôi file), `ModelImporter`, `importer.obj`, `importer.gltf` | `core`, gson, GraalJS + GraalWasm (giải nén Draco) |
-| `ui` | Editor JavaFX: `EditorWindow`, `viewport/`, `panel/`, `nodes/` (node editor), `edit/` (undo), `widget/` | `engine`, `importer`, JavaFX |
+| `ui` | Editor JavaFX: `EditorWindow`, `viewport/` (có Edit Mode), `panel/`, `nodes/` (node editor), `edit/` (undo), `widget/` | `engine`, `importer`, JavaFX |
 | `app` | `Main`, `SimpleRenderApp`, `LaunchOptions` | `ui` |
 
 `importer` chỉ thấy `core`, nên code đọc file không gọi được renderer hay UI.
@@ -56,6 +56,7 @@ Vòng lặp nằm trong `Engine.runLoop()` trên thread `render-thread`:
      AmbientOcclusionPass  SSAO, nhân lên HDR target (trước khi vẽ hạt, nền không bị ảnh hưởng)
      ParticlePass          hạt vẽ đè lên HDR target, mờ dần chỗ chạm vào vật thể
      PostProcessPass       DOF ─► motion blur ─► bloom ─► tone map ─► sRGB, FXAA, grain   → ảnh 8 bit
+     EditOverlayPass       cạnh, đỉnh và mặt đang chọn của mesh đang sửa (không có trong ảnh PNG xuất ra)
      read back             ─► host.onFrame(pixel BGRA, width, height, camera)
 5. ngủ cho tới frame kế tiếp (mặc định 60 FPS)
 ```
@@ -193,7 +194,55 @@ Chưa hỗ trợ: animation, skinning, morph target. Về vật liệu glTF: tra
 riêng của clearcoat, màu phản chiếu khác màu nền (chỉ giữ độ sáng của `specularColorFactor`, bỏ `specularColorTexture`),
 và phi kim phản chiếu hơn 8 %.
 
-## 11. Mở rộng
+## 11. Edit Mode
+
+`MeshData` là dữ liệu để vẽ: chỉ có tam giác, và một góc của khối hộp là ba đỉnh khác nhau vì ba mặt cần ba normal. Để sửa
+hình thì cần hình dạng thật, đó là `PolygonMesh` (package `asset.polygon`), cũng bất biến như mọi dữ liệu khác:
+
+- Các mặt dùng chung đỉnh. Một mặt (`Face`) có bao nhiêu góc cũng được; mỗi góc có UV của cả hai UV set, mỗi cạnh có cờ
+  `sharp` cho biết phần tô bóng có bị ngắt ở đó không.
+- `toMeshData()` cắt các mặt thành tam giác (`EarClipper`), tính normal và tự chiếu UV cho mặt chưa có UV. `MeshData` tạo
+  ra như vậy nhớ nó được dựng từ hình nào (`shape()`), nên lần sửa sau tiếp tục từ đó. Các hình trong `PrimitiveMeshes`
+  cũng được dựng từ đa giác.
+- Mesh đọc từ file thì chưa có đa giác: `PolygonMesh.of` gộp các đỉnh ở cùng một chỗ, và mỗi tam giác thành một mặt.
+
+| Class | Việc |
+| --- | --- |
+| `MeshOperations`, `Inset` | Các phép sửa: nhận mesh và vùng chọn, trả về mesh mới và vùng chọn mới (`Edited`) |
+| `MeshSelection` | Những đỉnh, cạnh hoặc mặt đang chọn |
+| `ElementPicker` | Tìm đỉnh, cạnh, mặt ở dưới chuột hoặc trong khung chọn |
+| `EditOverlayPass` | Vẽ cạnh, đỉnh và mặt đang chọn |
+| `ui/viewport/MeshEditor` | Trạng thái của Edit Mode: đang sửa object nào, chọn phần nào |
+| `ui/viewport/Transformation` | Một lần G, R, S hoặc I đang diễn ra, trên cả object (`ObjectTarget`) hoặc trên một phần của mesh (`MeshTarget`) |
+
+- **Undo:** mỗi bước sửa thay object bằng bản có `MeshData` mới, nên `Document` không cần biết gì về Edit Mode. `MeshEditor`
+  đi theo `Document` và nhớ vùng chọn của từng `MeshData`, nhờ vậy undo trả lại cả vùng chọn. Mỗi bước giữ một mesh cũ,
+  nên `Document` quên các bước cũ nhất khi chúng chiếm quá 512 MiB.
+- **Chỉ chọn được thứ nhìn thấy:** `ElementPicker` tự vẽ vùng quanh chuột (hoặc khung chọn) thành một ảnh độ sâu nhỏ trên
+  CPU, nên có kết quả ngay mà không phải chờ render thread. Vật liệu `BLEND` không che gì cả.
+- **Overlay:** vẽ sau hậu kỳ để bloom, DOF hay tone mapping không làm đổi màu nó. Shader so khoảng cách với depth của
+  scene để bỏ những gì bị che.
+- **Tốc độ:** trong lúc rê chuột, mesh được tính lại nhiều nhất một lần cho mỗi frame hiện ra. Mỗi lần mất khoảng 3 ms với
+  2.000 mặt và 40 ms với 89.000 mặt; giới hạn là `MeshEditor.MAX_TRIANGLES`.
+
+### Đường cong và mảng mặt cong
+
+`Spline` (package `asset.spline`) chỉ giữ một lưới điểm điều khiển và cách nội suy. Đường cong là lưới có một hàng, được
+vẽ thành ống (`Tube`); mảng có nhiều hàng.
+
+- **Nội suy:** mỗi chỗ trên đường là trung bình có trọng số của các điểm, và các kiểu `Interpolation` chỉ khác nhau ở
+  trọng số. Mảng nhân trọng số theo hai chiều: U đi dọc mỗi hàng, V đi từ hàng này sang hàng kia. Vì vậy đường cong và
+  mảng dùng chung toàn bộ phép tính (`Spline.blend`).
+- **Catmull-Rom** là loại centripetal: khoảng cách giữa hai điểm được tính bằng căn bậc hai độ dài, nên đường không tự
+  thắt thành vòng khi có hai điểm nằm sát nhau.
+- **Trong Edit Mode:** `PolygonMesh` và `Spline` cùng implement `Shape`. `cage()` là phần người dùng thấy và chọn được:
+  với đa giác là chính nó, với spline là các điểm điều khiển và đường nối giữa chúng. Nhờ vậy việc chọn, vẽ overlay, G /
+  R / S và undo dùng chung một đường cho cả hai; điểm điều khiển thường nằm trong ống hoặc sau mặt cong nên overlay và
+  `ElementPicker` nhìn xuyên qua mọi thứ (`seeThrough`).
+- **Phép sửa điểm** (`SplineOperations`) phải giữ cho mảng luôn là một lưới, nên chỉ thêm và bớt cả hàng hoặc cả cột.
+  Phép sửa chỉ viết cho cột; với hàng thì mảng được xoay lại để hàng thành cột.
+
+## 12. Mở rộng
 
 - **Thêm scene shader:** tạo `shaders/<tên>.frag` (dùng chung `mesh.vert`, `#include "material.glsl"`), thêm tên vào
   `ShaderLibrary.SCENE_SHADERS`; nó tự xuất hiện trong ô chọn view mode của UI.
@@ -208,15 +257,20 @@ và phi kim phản chiếu hơn 8 %.
 - **Thêm loại node:** thêm một hằng vào `NodeType` (category, socket, setting, Javadoc ghi công thức), rồi viết GLSL cho
   nó trong class `render.nodes.<Category>Nodes` tương ứng (thiếu thì lúc sinh shader sẽ báo lỗi). Menu Shift + A tự
   có node mới.
+- **Thêm phép sửa mesh:** viết nó trong `MeshOperations`, gọi nó từ `MeshEditor`, rồi thêm phím trong `Viewport.editKey`
+  và nút trong `EditBar`. Phép nào cần rê chuột để chọn độ lớn (như bevel) thì là một `Transformation.Kind` mới.
+- **Thêm kiểu nội suy:** thêm một hằng vào `Interpolation` và một nhánh tính trọng số trong `weights()`; nó tự có trong ô
+  *Interpolation*, cho cả đường cong lẫn mảng.
 - **Thêm loại object:** thêm một record vào `ObjectContent` (sealed), xử lý nó trong `Scene.snapshot()`, renderer và
   bảng thuộc tính; trình biên dịch chỉ ra mọi `switch` còn thiếu.
 
-## 12. Kiểm thử
+## 13. Kiểm thử
 
-- `./gradlew test`: một số test nhỏ cho phần dễ sai: phép tính ma trận và góc xoay, picking, undo, mô phỏng hạt, đọc file
-  `.hdr`, importer OBJ và glTF, graph node và việc sửa graph trong editor. Ngoài ra có vài test render thật (dùng
-  `TestRenderer`), lưu ảnh vào `render/build/renders/`; `NodeMaterialsTest` kiểm tra vật liệu sau *Use Nodes* cho ảnh giống
-  vật liệu thường (sai khác trung bình dưới 1/255); `MaterialPresetsTest` vẽ mọi vật liệu mẫu (`material-presets.png`) và
-  kiểm tra rằng trong một căn phòng trắng không mẫu nào sáng hơn tường, tức là không phản chiếu nhiều hơn ánh sáng nhận được.
+- `./gradlew test`: một số test nhỏ cho phần dễ sai: phép tính ma trận và góc xoay, picking, undo, mô phỏng hạt, các
+  phép sửa mesh, nội suy đường cong và mảng, đọc file `.hdr`, importer OBJ và glTF, graph node và việc sửa graph trong
+  editor. Ngoài ra có vài test render thật (dùng `TestRenderer`), lưu ảnh vào `render/build/renders/`;
+  `NodeMaterialsTest` kiểm tra vật liệu sau *Use Nodes* cho ảnh giống vật liệu thường (sai khác trung bình dưới 1/255);
+  `MaterialPresetsTest` vẽ mọi vật liệu mẫu (`material-presets.png`) và kiểm tra rằng trong một căn phòng trắng không
+  mẫu nào sáng hơn tường, tức là không phản chiếu nhiều hơn ánh sáng nhận được.
 - Smoke test app thật: `./gradlew run --args="--model test.obj --max-frames 300"` sẽ tự thoát sau 300 frame;
   `--export out.png` lưu ảnh để xem.

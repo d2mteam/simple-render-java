@@ -11,13 +11,16 @@ import java.util.List;
  *
  * <p>The renderer only ever sees snapshots, never the live scene, so the UI can keep
  * editing the scene while a frame is being drawn. Hidden objects are left out.
+ *
+ * @param editOverlay {@code null} unless a mesh is being edited
  */
 public record SceneSnapshot(
         CameraSnapshot camera,
         Environment environment,
         List<LightItem> lights,
         List<MeshItem> meshes,
-        List<ParticleBatch> particles) {
+        List<ParticleBatch> particles,
+        EditOverlay editOverlay) {
 
     /** A mesh + material to draw with a fixed model matrix (column-major). */
     public record MeshItem(MeshData mesh, MaterialData material, float[] modelMatrix) {
@@ -33,5 +36,10 @@ public record SceneSnapshot(
         public Vector3f direction() {
             return new Vector3f(-modelMatrix[4], -modelMatrix[5], -modelMatrix[6]).normalize();
         }
+    }
+
+    /** The scene as it belongs in an exported picture. */
+    public SceneSnapshot withoutEditOverlay() {
+        return new SceneSnapshot(camera, environment, lights, meshes, particles, null);
     }
 }

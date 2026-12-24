@@ -1,5 +1,6 @@
 package com.simplerender.asset;
 
+import com.simplerender.asset.polygon.PolygonMesh;
 import com.simplerender.math.Vector3f;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
@@ -14,6 +15,9 @@ import java.util.Arrays;
  *
  * <p>(0, 0) in UV space is the top left corner of an image, as in glTF. The tangent points to
  * the right side of the image, the bitangent to its top.
+ *
+ * <p>A mesh that was made in the editor also remembers its {@link #shape}; without it, editing the mesh again would
+ * start from loose triangles.
  */
 public final class MeshData {
     private final float[] positions;
@@ -25,6 +29,7 @@ public final class MeshData {
     private final int[] indices;
     private final Vector3f boundsCenter;
     private final float boundsRadius;
+    private final Shape shape;
 
     /** Mesh with one UV set; tangents are generated. */
     public MeshData(float[] positions, float[] normals, float[] texCoords, int[] indices) {
@@ -47,6 +52,20 @@ public final class MeshData {
             float[] texCoords0,
             float[] texCoords1,
             int[] indices) {
+        this(positions, normals, tangents, bitangents, texCoords0, texCoords1, indices, null);
+    }
+
+    /** As the others, and {@code shape} is what the triangles were made from, or {@code null}. */
+    public MeshData(
+            float[] positions,
+            float[] normals,
+            float[] tangents,
+            float[] bitangents,
+            float[] texCoords0,
+            float[] texCoords1,
+            int[] indices,
+            Shape shape) {
+        this.shape = shape;
         this.positions = Arrays.copyOf(positions, positions.length);
         this.normals = copyWithoutZeroVectors(normals);
         int vertexCount = this.positions.length / 3;
@@ -106,6 +125,17 @@ public final class MeshData {
 
     public int vertexCount() {
         return positions.length / 3;
+    }
+
+    /** What the triangles were made from, or {@code null} if it is not known, as for a mesh from a file. */
+    public Shape shape() {
+        return shape;
+    }
+
+    /** Roughly how much memory the mesh takes, with its shape. */
+    public long bytes() {
+        int triangles = indices.length / 3;
+        return vertexCount() * 64L + triangles * 12L + (shape instanceof PolygonMesh ? triangles * 250L : 0L);
     }
 
     /** Centre of the bounding sphere, in the mesh's local space. */

@@ -2,6 +2,7 @@ package com.simplerender.ui;
 
 import com.simplerender.engine.Engine;
 import com.simplerender.ui.edit.Document;
+import com.simplerender.ui.viewport.Viewport;
 import java.util.List;
 import javafx.beans.property.BooleanProperty;
 import javafx.collections.FXCollections;
@@ -12,11 +13,12 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Separator;
 import javafx.scene.control.ToggleButton;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 
-/** The slim bar at the top: open, add, undo and redo, view mode, export. */
+/** The slim bar at the top: open, add, undo and redo, view mode, Edit Mode, node editor, export. */
 final class Toolbar {
     private final HBox bar = new HBox(8);
 
@@ -24,8 +26,8 @@ final class Toolbar {
      * @param addMenu    the "Add" button; the actions run when the matching button is pressed
      * @param showNodes  whether the node editor is shown; the "Nodes" toggle and other code change it
      */
-    Toolbar(Engine engine, Document document, String initialShader, Node addMenu, BooleanProperty showNodes,
-            Runnable open, Runnable undo, Runnable redo, Runnable export) {
+    Toolbar(Engine engine, Document document, Viewport viewport, String initialShader, Node addMenu,
+            BooleanProperty showNodes, Runnable open, Runnable undo, Runnable redo, Runnable export) {
         bar.getStyleClass().add("toolbar");
         Button openButton = button("Open model…", open);
         Button undoButton = button("Undo", undo);
@@ -43,6 +45,15 @@ final class Toolbar {
         viewMode.setValue(shaders.contains(initialShader) ? initialShader : shaders.get(0));
         viewMode.valueProperty().addListener((observable, old, name) -> engine.requestShader(name));
 
+        ToggleButton editMode = new ToggleButton("Edit Mode");
+        editMode.setTooltip(new Tooltip("Change the shape of the selected mesh (Tab)"));
+        viewport.editingProperty().addListener((observable, was, editing) -> editMode.setSelected(editing));
+        editMode.setOnAction(event -> {
+            viewport.focusView();
+            viewport.toggleEditing();
+            editMode.setSelected(viewport.editingProperty().get()); // it stays off if there is nothing to edit
+        });
+
         ToggleButton nodes = new ToggleButton("Nodes");
         nodes.selectedProperty().bindBidirectional(showNodes);
 
@@ -50,7 +61,7 @@ final class Toolbar {
         HBox.setHgrow(spacer, Priority.ALWAYS);
         bar.getChildren().addAll(openButton, addMenu, new Separator(Orientation.VERTICAL), undoButton, redoButton,
                 new Separator(Orientation.VERTICAL), new Label("View mode"), viewMode,
-                new Separator(Orientation.VERTICAL), nodes, spacer, button("Export PNG…", export));
+                new Separator(Orientation.VERTICAL), editMode, nodes, spacer, button("Export PNG…", export));
     }
 
     Node node() {

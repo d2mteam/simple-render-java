@@ -37,6 +37,23 @@ public record ViewMapping(CameraSnapshot camera, double width, double height) {
                 projectInFront(toDepth < near ? atNearPlane : to)));
     }
 
+    /**
+     * World space to pixels as a matrix (column-major), for many points at once. A result (x, y, 0, w) means the
+     * pixel (x / w, y / w); w is the distance from the camera, measured along the view direction.
+     */
+    public float[] matrix() {
+        Vector3f eye = camera.position();
+        Vector3f w = camera.forward();
+        Vector3f x = camera.screenRight().scale((float) focalLength()).add(w.scale((float) width / 2));
+        Vector3f y = camera.screenUp().scale((float) -focalLength()).add(w.scale((float) height / 2));
+        return new float[] {
+                x.x(), y.x(), 0.0f, w.x(),
+                x.y(), y.y(), 0.0f, w.y(),
+                x.z(), y.z(), 0.0f, w.z(),
+                -x.dot(eye), -y.dot(eye), 0.0f, -w.dot(eye),
+        };
+    }
+
     /** The line of sight through a pixel. */
     public Ray rayThrough(double x, double y) {
         double focalLength = focalLength();

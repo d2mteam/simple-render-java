@@ -1,6 +1,7 @@
 package com.simplerender.importer.obj;
 
 import com.simplerender.asset.MeshData;
+import com.simplerender.asset.polygon.EarClipper;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;

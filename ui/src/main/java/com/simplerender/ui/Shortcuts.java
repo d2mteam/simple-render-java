@@ -14,7 +14,8 @@ import javafx.scene.input.KeyEvent;
 /**
  * Keyboard shortcuts of the whole window. They are ignored while a text field has the focus, so
  * typing a name never moves the camera or deletes an object. While the node editor has the focus or the mouse
- * is over it, it gets the keys (X deletes nodes, not objects); only undo and redo stay the window's.
+ * is over it, it gets the keys (X deletes nodes, not objects); only undo and redo stay the window's. In Edit Mode
+ * the keys mean parts of the mesh, never whole objects.
  */
 final class Shortcuts {
     private static final Set<KeyCode> FLY_KEYS =
@@ -72,6 +73,12 @@ final class Shortcuts {
             }
             return;
         }
+        if (viewport.editingProperty().get()) {
+            if (handleHistory(event) || ((viewport.isHovered() || isDelete(event)) && viewport.editKey(event))) {
+                event.consume();
+            }
+            return;
+        }
         if (handleHistory(event) || handleDelete(event) || (viewport.isHovered() && handleViewKey(event))) {
             event.consume();
         }
@@ -93,14 +100,16 @@ final class Shortcuts {
         return true;
     }
 
+    private static boolean isDelete(KeyEvent event) {
+        return !event.isShortcutDown() && !event.isAltDown() && !event.isShiftDown()
+                && (event.getCode() == KeyCode.DELETE || event.getCode() == KeyCode.X);
+    }
+
     private boolean handleDelete(KeyEvent event) {
-        KeyCode key = event.getCode();
-        if (event.isShortcutDown() || event.isAltDown() || event.isShiftDown()
-                || (key != KeyCode.DELETE && key != KeyCode.X)) {
-            return false;
+        if (isDelete(event)) {
+            deleteSelection();
         }
-        deleteSelection();
-        return true;
+        return isDelete(event);
     }
 
     private boolean handleViewKey(KeyEvent event) {
@@ -112,6 +121,7 @@ final class Shortcuts {
             case R -> viewport.startRotate();
             case S -> viewport.startScale();
             case F -> viewport.frameSelection();
+            case TAB -> viewport.toggleEditing();
             case D -> {
                 if (!event.isShiftDown()) {
                     return false;

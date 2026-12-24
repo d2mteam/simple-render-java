@@ -71,7 +71,7 @@ public final class EditorWindow {
 
     /** Shows the window and starts the engine. {@code modelPath} is loaded first unless it is {@code null}. */
     public void show(Stage stage, Path modelPath) {
-        Toolbar toolbar = new Toolbar(engine, document, initialShader, addMenu.node(), showNodes,
+        Toolbar toolbar = new Toolbar(engine, document, viewport, initialShader, addMenu.node(), showNodes,
                 () -> opener.choose(stage), shortcuts::undo, shortcuts::redo,
                 () -> export.run(stage, (int) viewport.node().getWidth(), (int) viewport.node().getHeight()));
 

@@ -1,28 +1,26 @@
 package com.simplerender.ui.viewport;
 
-import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Ray;
 import com.simplerender.math.Rotations;
 import com.simplerender.math.Vector3f;
 import com.simplerender.scene.SceneObject;
-import com.simplerender.scene.Transform;
 import com.simplerender.scene.ViewMapping;
 import com.simplerender.ui.edit.NumberText;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import javafx.scene.paint.Color;
 
 /**
- * A move, rotation or scaling that is in progress, like G, R and S in Blender: the mouse sets the
- * amount, X Y Z limit it to a world axis, typed digits set it exactly.
+ * A move, rotation, scaling or inset that is in progress, like G, R, S and I in Blender: the mouse sets the amount,
+ * X Y Z limit it to a world axis, typed digits set it exactly.
  *
- * <p>Always computed from the objects as they were at the start, so going back and forth does not
- * add up rounding errors. Several objects turn and scale around their common centre.
+ * <p>Always computed from the {@link Target} as it was at the start, so going back and forth does not add up
+ * rounding errors.
  */
 final class Transformation {
     enum Kind {
-        MOVE("Move"), ROTATE("Rotate"), SCALE("Scale");
+        MOVE("Move"), ROTATE("Rotate"), SCALE("Scale"), INSET("Inset");
 
         private final String label;
 
@@ -35,17 +33,45 @@ final class Transformation {
         }
     }
 
-    enum Axis {
-        X(new Vector3f(1, 0, 0)), Y(new Vector3f(0, 1, 0)), Z(new Vector3f(0, 0, 1));
+    /** A direction in the world that a transformation can be limited to; a unit vector. */
+    record Axis(String name, Vector3f direction, Color color) {
+        static final Axis X = new Axis("X", new Vector3f(1, 0, 0), Color.web("#f0554b"));
+        static final Axis Y = new Axis("Y", new Vector3f(0, 1, 0), Color.web("#7bd34f"));
+        static final Axis Z = new Axis("Z", new Vector3f(0, 0, 1), Color.web("#4f8cf0"));
 
-        private final Vector3f direction;
+        /** The way a surface looks. */
+        static Axis normal(Vector3f direction) {
+            return new Axis("the normal", direction, Color.web("#e8e8e8"));
+        }
+    }
 
-        Axis(Vector3f direction) {
-            this.direction = direction;
+    /**
+     * What is being transformed: objects, or a part of a mesh. Every change starts from the original again and
+     * returns the objects with it. Places, directions and lengths are those of the world.
+     */
+    interface Target {
+        /** The point to turn and scale around. */
+        Vector3f center();
+
+        /** The objects to go back to if the transformation is cancelled. */
+        List<SceneObject> originals();
+
+        List<SceneObject> moved(Vector3f delta);
+
+        /** @param turn a rotation matrix */
+        List<SceneObject> rotated(float[] turn);
+
+        /** @param axis the direction to scale in, or {@code null} for all of them */
+        List<SceneObject> scaled(Vector3f axis, float factor);
+
+        /** Shrinks faces along the surface and puts a ring of this width around them. */
+        default List<SceneObject> inset(float width) {
+            return originals();
         }
 
-        Vector3f direction() {
-            return direction;
+        /** The widest inset there can be: 0 for anything but faces of a mesh. */
+        default float maxInset() {
+            return 0.0f;
         }
     }
 
@@ -53,36 +79,30 @@ final class Transformation {
     private static final double MIN_SCALE_DISTANCE = 30.0;
 
     private final Kind kind;
-    private final List<SceneObject> originals;
+    private final Target target;
     private final ViewMapping view;
     private final Vector3f center;
     private final double startX;
     private final double startY;
     private double mouseX;
     private double mouseY;
-    private Axis axis;
+    private Axis axis; // null: free
     private String typed = "";
     private double turned;      // degrees the mouse has gone around the centre on the screen
     private double lastAngle;
 
-    Transformation(Kind kind, List<SceneObject> objects, ViewMapping view, double mouseX, double mouseY) {
+    /** @param axis the axis to begin with, or {@code null} */
+    Transformation(Kind kind, Target target, Axis axis, ViewMapping view, double mouseX, double mouseY) {
         this.kind = kind;
-        this.originals = List.copyOf(objects);
+        this.target = target;
+        this.axis = axis;
         this.view = view;
         this.startX = mouseX;
         this.startY = mouseY;
         this.mouseX = mouseX;
         this.mouseY = mouseY;
-        Vector3f sum = Vector3f.ZERO;
-        for (SceneObject object : objects) {
-            sum = sum.add(object.transform().position());
-        }
-        this.center = sum.scale(1.0f / objects.size());
+        this.center = target.center();
         this.lastAngle = screenAngle(mouseX, mouseY);
-    }
-
-    Kind kind() {
-        return kind;
     }
 
     Vector3f center() {
@@ -94,7 +114,7 @@ final class Transformation {
     }
 
     List<SceneObject> originals() {
-        return originals;
+        return target.originals();
     }
 
     void mouseTo(double x, double y) {
@@ -108,7 +128,9 @@ final class Transformation {
 
     /** Pressing the key of the axis that is already set goes back to free movement. */
     void toggleAxis(Axis wanted) {
-        axis = axis == wanted ? null : wanted;
+        if (kind != Kind.INSET) {
+            axis = wanted.equals(axis) ? null : wanted;
+        }
     }
 
     /** Digits, a point or a minus sign: the exact amount. */
@@ -128,41 +150,41 @@ final class Transformation {
 
     /** The objects with the transformation applied. */
     List<SceneObject> result() {
-        List<SceneObject> moved = new ArrayList<>();
-        switch (kind) {
-            case MOVE -> {
-                Vector3f delta = delta();
-                originals.forEach(o -> moved.add(o.withTransform(o.transform().withPosition(
-                        o.transform().position().add(delta)))));
-            }
-            case ROTATE -> {
-                float[] turn = Rotations.axisAngle(rotationAxis(), degrees());
-                originals.forEach(o -> moved.add(rotated(o, turn)));
-            }
-            case SCALE -> {
-                double factor = factor();
-                originals.forEach(o -> moved.add(scaled(o, factor)));
-            }
-        }
-        return moved;
+        return switch (kind) {
+            case MOVE -> target.moved(delta());
+            case ROTATE -> target.rotated(Rotations.axisAngle(rotationAxis(), degrees()));
+            case SCALE -> target.scaled(axis == null ? null : axis.direction(), (float) factor());
+            case INSET -> target.inset((float) width());
+        };
+    }
+
+    /** Whether it leaves everything as it is. */
+    boolean changesNothing() {
+        return switch (kind) {
+            case MOVE -> delta().length() == 0.0f;
+            case ROTATE -> degrees() == 0.0;
+            case SCALE -> factor() == 1.0;
+            case INSET -> width() == 0.0;
+        };
     }
 
     /** What the user sees in the status line while this goes on. */
     String describe() {
-        String where = axis == null ? "" : " along " + axis;
+        String where = axis == null ? "" : " along " + axis.name();
         return switch (kind) {
             case MOVE -> {
                 Vector3f d = delta();
                 yield "Move" + where + ": " + NumberText.fixed(d.x(), 3) + "  " + NumberText.fixed(d.y(), 3) + "  "
                         + NumberText.fixed(d.z(), 3) + " m" + typedText();
             }
-            case ROTATE -> "Rotate" + (axis == null ? " around the view" : where) + ": "
+            case ROTATE -> "Rotate" + (axis == null ? " around the view" : " around " + axis.name()) + ": "
                     + NumberText.fixed(degrees(), 1) + "°" + typedText();
             case SCALE -> "Scale" + where + ": " + NumberText.fixed(factor(), 3) + "x" + typedText();
+            case INSET -> "Inset: " + NumberText.fixed(width(), 3) + " m" + typedText();
         };
     }
 
-    // ---- The three kinds --------------------------------------------------------------------
+    // ---- The amounts ------------------------------------------------------------------------
 
     private Vector3f delta() {
         OptionalDouble exact = typedValue();
@@ -208,40 +230,16 @@ final class Transformation {
         if (exact.isPresent()) {
             return exact.getAsDouble();
         }
-        Optional<ViewMapping.Point> middle = view.project(center);
-        if (middle.isEmpty()) {
-            return 1.0;
-        }
-        double start = Math.max(Math.hypot(startX - middle.get().x(), startY - middle.get().y()), MIN_SCALE_DISTANCE);
-        double now = Math.max(Math.hypot(mouseX - middle.get().x(), mouseY - middle.get().y()), 0.0);
-        return now / start;
+        double start = pixelsFromCenter(startX, startY);
+        return 1.0 + (pixelsFromCenter(mouseX, mouseY) - start) / Math.max(start, MIN_SCALE_DISTANCE);
     }
 
-    private SceneObject rotated(SceneObject object, float[] turn) {
-        Transform t = object.transform();
-        float[] own = Matrix4f.compose(Vector3f.ZERO, t.rotationDegrees(), Vector3f.ONE);
-        Vector3f angles = Rotations.toEulerDegrees(Matrix4f.multiply(turn, own), t.rotationDegrees());
-        Vector3f position = center.add(Matrix4f.transformDirection(turn, t.position().subtract(center)));
-        return object.withTransform(t.withPosition(position).withRotation(angles));
-    }
-
-    private SceneObject scaled(SceneObject object, double factor) {
-        Transform t = object.transform();
-        float f = (float) factor;
-        Vector3f offset = t.position().subtract(center);
-        Vector3f size = t.scale();
-        if (axis == null) {
-            offset = offset.scale(f);
-            size = size.scale(f);
-        } else {
-            Vector3f direction = axis.direction();
-            offset = offset.add(direction.scale((f - 1.0f) * offset.dot(direction)));
-            size = new Vector3f(
-                    axis == Axis.X ? size.x() * f : size.x(),
-                    axis == Axis.Y ? size.y() * f : size.y(),
-                    axis == Axis.Z ? size.z() * f : size.z());
-        }
-        return object.withTransform(t.withPosition(center.add(offset)).withScale(size));
+    /** Going towards the centre with the mouse makes the ring of an inset wider. */
+    private double width() {
+        OptionalDouble exact = typedValue();
+        double pixels = pixelsFromCenter(startX, startY) - pixelsFromCenter(mouseX, mouseY);
+        double wanted = exact.isPresent() ? exact.getAsDouble() : pixels * view.pixelSizeAt(center);
+        return Math.clamp(wanted, 0.0, target.maxInset());
     }
 
     // ---- Helpers ----------------------------------------------------------------------------
@@ -252,6 +250,10 @@ final class Transformation {
 
     private String typedText() {
         return typed.isEmpty() ? "" : "   (typed: " + typed + ")";
+    }
+
+    private double pixelsFromCenter(double x, double y) {
+        return view.project(center).map(middle -> Math.hypot(x - middle.x(), y - middle.y())).orElse(0.0);
     }
 
     /** Angle of a pixel around the centre on the screen, counter-clockwise, in degrees. */

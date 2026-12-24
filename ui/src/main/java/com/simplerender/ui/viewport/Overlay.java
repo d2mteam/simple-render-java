@@ -13,13 +13,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import javafx.geometry.Rectangle2D;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.paint.Color;
 
 /**
- * What is drawn over the picture: icons for lights and emitters, a box around the selected objects
- * and the axis line during a move, rotation or scaling.
+ * What is drawn over the picture: icons for lights and emitters, a box around the selected objects,
+ * the axis line during a move, rotation or scaling, and the rectangle while one is dragged to select something.
  *
  * <p>It uses the camera of the frame on screen, so everything stays glued to the picture.
  */
@@ -70,15 +71,21 @@ final class Overlay {
         if (transformation != null) {
             transformation.axis().ifPresent(axis -> {
                 Vector3f direction = axis.direction().scale(AXIS_LENGTH);
-                Color color = switch (axis) {
-                    case X -> Color.web("#f0554b");
-                    case Y -> Color.web("#7bd34f");
-                    case Z -> Color.web("#4f8cf0");
-                };
                 line(gc, view, transformation.center().subtract(direction), transformation.center().add(direction),
-                        color, 1.5);
+                        axis.color(), 1.5);
             });
         }
+    }
+
+    /** Draws a rectangle in pixels over everything else. */
+    void drawSelectionBox(Rectangle2D box) {
+        GraphicsContext gc = canvas.getGraphicsContext2D();
+        gc.setFill(Color.color(1, 1, 1, 0.08));
+        gc.fillRect(box.getMinX(), box.getMinY(), box.getWidth(), box.getHeight());
+        stroke(gc, Color.color(1, 1, 1, 0.8), 1.0);
+        // The middle of a pixel, where a thin line stays sharp.
+        gc.strokeRect(Math.floor(box.getMinX()) + 0.5, Math.floor(box.getMinY()) + 0.5, box.getWidth(),
+                box.getHeight());
     }
 
     // ---- Selected meshes --------------------------------------------------------------------

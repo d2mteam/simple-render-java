@@ -155,7 +155,7 @@ final class ScenePass implements AutoCloseable {
     /** @param culled {@code GL_BACK}, {@code GL_FRONT} or {@link #NO_CULLING}: the side of the triangles to skip */
     private void draw(MeshItem item, int culled) {
         // A mirroring transform turns the triangles around.
-        GL11.glFrontFace(isMirrored(item.modelMatrix()) ? GL11.GL_CW : GL11.GL_CCW);
+        GL11.glFrontFace(Matrix4f.isMirroring(item.modelMatrix()) ? GL11.GL_CW : GL11.GL_CCW);
         if (culled == NO_CULLING) {
             GL11.glDisable(GL11.GL_CULL_FACE);
         } else {
@@ -177,13 +177,6 @@ final class ScenePass implements AutoCloseable {
     /** Called once at the end of every frame, on the render thread. */
     void endFrame() {
         nodeMaterials.endFrame();
-    }
-
-    private static boolean isMirrored(float[] m) {
-        float determinant = m[0] * (m[5] * m[10] - m[6] * m[9])
-                - m[4] * (m[1] * m[10] - m[2] * m[9])
-                + m[8] * (m[1] * m[6] - m[2] * m[5]);
-        return determinant < 0;
     }
 
     /** Distance from the eye to the centre of the item's bounding sphere. */

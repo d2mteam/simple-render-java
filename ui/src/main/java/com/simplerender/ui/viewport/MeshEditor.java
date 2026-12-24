@@ -1,0 +1,356 @@
+package com.simplerender.ui.viewport;
+
+import com.simplerender.asset.MeshData;
+import com.simplerender.asset.Shape;
+import com.simplerender.asset.polygon.Edited;
+import com.simplerender.asset.polygon.Inset;
+import com.simplerender.asset.polygon.MeshOperations;
+import com.simplerender.asset.polygon.MeshSelection;
+import com.simplerender.asset.polygon.MeshSelection.Kind;
+import com.simplerender.asset.polygon.PolygonMesh;
+import com.simplerender.asset.spline.Spline;
+import com.simplerender.asset.spline.SplineOperations;
+import com.simplerender.math.Matrix4f;
+import com.simplerender.math.Vector3f;
+import com.simplerender.scene.EditOverlay;
+import com.simplerender.scene.ElementPicker;
+import com.simplerender.scene.ObjectContent;
+import com.simplerender.scene.SceneObject;
+import com.simplerender.scene.ViewMapping;
+import com.simplerender.ui.edit.Document;
+import com.simplerender.ui.widget.StatusBar;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
+import java.util.WeakHashMap;
+
+/**
+ * Edit Mode: changes the shape of one mesh object by its vertices, edges and faces, like Tab in Blender. A curve or
+ * patch is changed by its control points instead.
+ *
+ * <p>The object in the {@link Document} always has the latest shape, so undo works as for any other change. This
+ * class follows the document, and remembers for every shape what was selected then. It leaves Edit Mode by itself
+ * when the object is hidden, deleted, or no longer the active one.
+ */
+final class MeshEditor {
+    /** With more triangles, the shape could not follow the mouse, and every undo step would need much memory. */
+    private static final int MAX_TRIANGLES = 200_000;
+
+    private final Document document;
+    private final StatusBar status;
+    /** The shapes that edited meshes have or had, and what was selected of them. */
+    private final Map<MeshData, Edited<?>> versions = new WeakHashMap<>();
+    private final List<Runnable> listeners = new ArrayList<>();
+    private SceneObject object; // as it is now; null outside of Edit Mode
+    private Shape shape;
+    private PolygonMesh mesh; // the parts of the shape that can be selected, see Shape.cage
+    private MeshSelection selection = MeshSelection.none(Kind.VERTEX);
+
+    MeshEditor(Document document, StatusBar status) {
+        this.document = document;
+        this.status = status;
+        document.addListener(this::documentChanged);
+    }
+
+    /** {@code listener} runs after Edit Mode was entered or left, and after every change of the shape or selection. */
+    void addListener(Runnable listener) {
+        listeners.add(listener);
+    }
+
+    boolean isActive() {
+        return object != null;
+    }
+
+    /** The object being edited; only in Edit Mode, like everything below. */
+    SceneObject object() {
+        return object;
+    }
+
+    /** Whether a curve or patch is being edited, which only has points to select. */
+    boolean isSpline() {
+        return shape instanceof Spline;
+    }
+
+    /** Whether it is a curve. */
+    boolean isCurve() {
+        return shape instanceof Spline spline && spline.isCurve();
+    }
+
+    MeshSelection selection() {
+        return selection;
+    }
+
+    // ---- Entering and leaving ---------------------------------------------------------------
+
+    /** Starts to edit the active object, or stops editing. */
+    void toggle() {
+        if (isActive()) {
+            leave();
+            return;
+        }
+        SceneObject wanted = document.active().orElse(null);
+        if (wanted == null || !(wanted.content() instanceof ObjectContent.Mesh content)) {
+            status.show("Select a mesh to edit its shape");
+            return;
+        }
+        int triangles = content.mesh().indexBuffer().limit() / 3;
+        if (triangles > MAX_TRIANGLES && !(content.mesh().shape() instanceof Spline)) {
+            status.show(wanted.name() + " has " + triangles + " triangles; Edit Mode only works with up to "
+                    + MAX_TRIANGLES);
+        } else if (triangles == 0 || !canEdit(wanted)) {
+            status.show(wanted.name() + " cannot be seen, so its shape cannot be edited");
+        } else {
+            show(wanted);
+            status.show("Editing " + wanted.name());
+        }
+    }
+
+    private void leave() {
+        object = null;
+        shape = null;
+        mesh = null;
+        document.scene().setEditOverlay(null);
+        status.show("Left Edit Mode");
+        listeners.forEach(Runnable::run);
+    }
+
+    private static boolean canEdit(SceneObject object) {
+        try {
+            Matrix4f.invert(object.modelMatrix());
+        } catch (ArithmeticException e) {
+            return false; // scaled to nothing
+        }
+        return object.visible() && object.content() instanceof ObjectContent.Mesh;
+    }
+
+    private void documentChanged() {
+        if (!isActive()) {
+            return;
+        }
+        SceneObject now = document.active().orElse(null);
+        if (now == null || now.id() != object.id() || !canEdit(now)) {
+            leave();
+        } else if (now != object) {
+            show(now);
+        }
+    }
+
+    /** Edits this version of the object from now on. */
+    private void show(SceneObject now) {
+        MeshData data = meshOf(now);
+        if (object == null || data != meshOf(object)) {
+            Edited<?> version = versions.computeIfAbsent(data, this::firstVersion);
+            shape = version.shape();
+            mesh = shape.cage();
+            selection = version.selection();
+        }
+        object = now;
+        refresh();
+    }
+
+    /** Something that was not made here. If only the settings of a spline were changed, its points stay selected. */
+    private Edited<?> firstVersion(MeshData data) {
+        if (data.shape() instanceof Spline spline) {
+            boolean samePoints = shape instanceof Spline old && old.points().size() == spline.points().size();
+            return new Edited<>(spline, samePoints ? selection : MeshSelection.none(Kind.VERTEX));
+        }
+        return new Edited<>(PolygonMesh.of(data), MeshSelection.none(selection.kind()));
+    }
+
+    private void refresh() {
+        document.scene().setEditOverlay(new EditOverlay(mesh, selection, isSpline(), object.modelMatrix()));
+        listeners.forEach(Runnable::run);
+    }
+
+    private static MeshData meshOf(SceneObject object) {
+        return ((ObjectContent.Mesh) object.content()).mesh();
+    }
+
+    // ---- Selecting --------------------------------------------------------------------------
+
+    /** Selects whole vertices, edges or faces from now on; what is selected stays selected as far as possible. */
+    void selectBy(Kind kind) {
+        if (isSpline()) {
+            status.show("Curves and patches only have points to select");
+        } else {
+            select(selection.to(kind, mesh));
+        }
+    }
+
+    /** Selects everything, or nothing if everything already is. */
+    void selectAllOrNone() {
+        MeshSelection all = MeshSelection.all(selection.kind(), mesh);
+        select(selection.equals(all) ? MeshSelection.none(selection.kind()) : all);
+    }
+
+    /** A click: selects what is under the mouse, or nothing. {@code add} keeps the rest and works as a switch. */
+    void click(ViewMapping view, double x, double y, boolean add) {
+        OptionalInt hit = picker(view).at(selection.kind(), x, y);
+        if (hit.isPresent()) {
+            Set<Integer> element = Set.of(hit.getAsInt());
+            boolean selected = selection.elements().containsAll(element);
+            select(!add ? new MeshSelection(selection.kind(), element)
+                    : selected ? selection.without(element) : selection.with(element));
+        } else if (!add) {
+            select(MeshSelection.none(selection.kind()));
+        }
+    }
+
+    /** Selects what can be seen in a rectangle, and can add it to the selection or take it away. */
+    void box(ViewMapping view, double left, double top, double right, double bottom, boolean add, boolean remove) {
+        Set<Integer> elements = picker(view).in(selection.kind(), left, top, right, bottom);
+        select(remove ? selection.without(elements)
+                : add ? selection.with(elements) : new MeshSelection(selection.kind(), elements));
+    }
+
+    private ElementPicker picker(ViewMapping view) {
+        return new ElementPicker(view, document.objects(), object, mesh, isSpline());
+    }
+
+    private void select(MeshSelection wanted) {
+        selection = wanted;
+        versions.put(meshOf(object), new Edited<>(shape, selection));
+        refresh();
+    }
+
+    /** The middle of what is selected, in the world, or of the whole mesh. */
+    Vector3f center() {
+        Set<Integer> vertices = selection.vertices(mesh);
+        return Matrix4f.transformPoint(object.modelMatrix(), MeshOperations.average(vertices.isEmpty()
+                ? mesh.vertices() : vertices.stream().map(mesh.vertices()::get).toList()));
+    }
+
+    // ---- Changes that need no mouse ---------------------------------------------------------
+
+    void delete() {
+        if (nothingSelected()) {
+            return;
+        }
+        if (shape instanceof Spline spline) {
+            change("Delete points", SplineOperations.delete(spline, selection), spline.isCurve()
+                    ? "A curve needs at least two points"
+                    : "Select whole rows or columns of points to delete them; two of each have to stay");
+            return;
+        }
+        Edited<PolygonMesh> rest = MeshOperations.delete(mesh, selection);
+        change("Delete " + plural(selection.kind()),
+                rest.shape().faces().isEmpty() ? Optional.empty() : Optional.of(rest),
+                "A mesh needs at least one face. Leave Edit Mode (Tab) to delete the whole object");
+    }
+
+    /** Closes a hole in a mesh, joins faces, or connects the ends of a curve, or takes them apart again. */
+    void fill() {
+        if (shape instanceof Spline spline) {
+            Spline other = spline.with(d -> d.closedU = !d.closedU);
+            change(spline.closedU() ? "Open curve" : "Close curve", spline.isCurve() && !other.equals(spline)
+                    ? Optional.of(new Edited<>(other, selection)) : Optional.empty(), spline.isCurve()
+                            ? "A closed curve needs at least three points"
+                            : "Closed U and Closed V in the Object tab connect the opposite sides of a patch");
+        } else if (!nothingSelected()) {
+            change("Fill", MeshOperations.fill(mesh, selection), selection.kind() == Kind.FACE
+                    ? "Only connected faces without a hole can be made into one"
+                    : "Select the edges around a hole, or at least three vertices that have no face yet");
+        }
+    }
+
+    /** Puts new points between the selected ones of a curve or patch. */
+    void subdivide() {
+        if (shape instanceof Spline spline) {
+            change("Subdivide", SplineOperations.subdivide(spline, selection),
+                    "Select neighbouring points to put new ones between them");
+        }
+    }
+
+    /** Changes the shading of the selected faces, or without any, of all of them. */
+    void shade(boolean smooth) {
+        Set<Integer> faces = selection.faces(mesh);
+        if (faces.isEmpty()) {
+            faces = MeshSelection.all(Kind.FACE, mesh).elements();
+        }
+        change(smooth ? "Shade smooth" : "Shade flat",
+                Optional.of(new Edited<>(MeshOperations.shade(mesh, faces, smooth), selection)), "");
+    }
+
+    /** One undo step, or if there is no result, only a message that says why. */
+    private void change(String name, Optional<? extends Edited<?>> result, String whyNot) {
+        if (result.isPresent()) {
+            document.change(withShape(object, result.get()));
+            document.commit(name);
+        }
+        status.show(result.isPresent() ? name : whyNot);
+    }
+
+    /** An object with another shape. {@link #documentChanged} takes over the selection once it is in the document. */
+    private SceneObject withShape(SceneObject original, Edited<?> edited) {
+        MeshData data = edited.shape().toMeshData();
+        versions.put(data, edited);
+        return original.withContent(((ObjectContent.Mesh) original.content()).withMesh(data));
+    }
+
+    // ---- Changes that go on with the mouse --------------------------------------------------
+
+    /** What is selected, to move, rotate or scale it. */
+    Optional<MeshTarget> grab() {
+        return nothingSelected() ? Optional.empty() : Optional.of(target(object));
+    }
+
+    /** Extrudes the selection, which then has to be moved. */
+    Optional<MeshTarget> extrude() {
+        SceneObject before = object;
+        Optional<? extends Edited<?>> result = shape instanceof Spline spline
+                ? SplineOperations.extrude(spline, selection) : MeshOperations.extrude(mesh, selection);
+        if (result.isEmpty()) {
+            status.show(!isSpline() ? "Select faces or edges to extrude them"
+                    : isCurve() ? "Select the first or the last point of an open curve to make it longer"
+                            : "Select points on one open side of the patch to make it larger");
+            return Optional.empty();
+        }
+        document.change(withShape(object, result.get()));
+        return Optional.of(target(before));
+    }
+
+    /** The selected faces, to make an inset of any width. */
+    Optional<MeshTarget> inset() {
+        if (isSpline() || Inset.of(mesh, selection).isEmpty()) {
+            status.show("Select faces to inset them");
+            return Optional.empty();
+        }
+        return grab();
+    }
+
+    /**
+     * The present selection. It can still be moved after Edit Mode has ended, for example because a model that was
+     * being opened has been added and selected.
+     *
+     * @param original what to go back to if the change is cancelled
+     */
+    private MeshTarget target(SceneObject original) {
+        return new MeshTarget(original, shape, selection, edited -> withShape(original, edited));
+    }
+
+    // ---- Texts ------------------------------------------------------------------------------
+
+    private boolean nothingSelected() {
+        if (selection.isEmpty()) {
+            status.show("No " + plural(selection.kind()) + " are selected");
+        }
+        return selection.isEmpty();
+    }
+
+    /** What is selected, for the user: "3 of 8 vertices". */
+    String describeSelection() {
+        return selection.elements().size() + " of " + MeshSelection.count(selection.kind(), mesh) + " "
+                + plural(selection.kind());
+    }
+
+    private String plural(Kind kind) {
+        return switch (kind) {
+            case VERTEX -> isSpline() ? "points" : "vertices";
+            case EDGE -> "edges";
+            case FACE -> "faces";
+        };
+    }
+}

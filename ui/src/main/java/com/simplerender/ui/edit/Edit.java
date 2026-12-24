@@ -1,6 +1,8 @@
 package com.simplerender.ui.edit;
 
+import com.simplerender.asset.MeshData;
 import com.simplerender.scene.Environment;
+import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.Scene;
 import com.simplerender.scene.SceneObject;
@@ -36,6 +38,21 @@ record Edit(String name, List<Change> objects, Environment environmentBefore, En
         boolean changesSomething() {
             return before == null ? after != null : !before.equals(after);
         }
+
+        /** Memory for the mesh that the object had before, unless it still has the same one. */
+        long bytes() {
+            MeshData old = mesh(before);
+            return old == null || old == mesh(after) ? 0L : old.bytes();
+        }
+
+        private static MeshData mesh(SceneObject object) {
+            return object != null && object.content() instanceof ObjectContent.Mesh content ? content.mesh() : null;
+        }
+    }
+
+    /** Roughly how much memory is only needed to be able to undo this step. */
+    long bytes() {
+        return objects.stream().mapToLong(Change::bytes).sum();
     }
 
     void redo(Scene scene) {

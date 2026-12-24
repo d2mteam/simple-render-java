@@ -8,6 +8,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -28,6 +29,8 @@ import java.util.regex.Pattern;
  */
 public final class Document {
     private static final int MAX_UNDO_STEPS = 100;
+    /** Old versions of large meshes may take this much memory; it limits the number of steps further. */
+    private static final long MAX_UNDO_BYTES = 512L << 20;
     private static final Pattern NUMBERED_NAME = Pattern.compile("(.*?) (\\d+)");
 
     private final Scene scene;
@@ -170,20 +173,23 @@ public final class Document {
         notifyListeners();
     }
 
-    /** Ends the edit in progress: everything changed since the last commit becomes one undo step. */
-    public void commit(String name) {
+    /**
+     * Ends the edit in progress: everything changed since the last commit becomes one undo step.
+     *
+     * @return whether there is such a step; not if everything is as it was before
+     */
+    public boolean commit(String name) {
         if (selectionBefore == null) {
-            return;
+            return false;
         }
         List<Edit.Change> changes = pending.values().stream().filter(Edit.Change::changesSomething).toList();
         Environment environmentAfter = scene.environment();
         Environment changedEnvironment = environmentAfter.equals(environmentBefore) ? null : environmentBefore;
-        if (!changes.isEmpty() || changedEnvironment != null || postBefore != null) {
+        boolean changed = !changes.isEmpty() || changedEnvironment != null || postBefore != null;
+        if (changed) {
             undoSteps.push(new Edit(name, changes, changedEnvironment, environmentAfter, postBefore, postProcess,
                     selectionBefore, List.copyOf(selection)));
-            if (undoSteps.size() > MAX_UNDO_STEPS) {
-                undoSteps.removeLast();
-            }
+            forgetOldSteps();
             redoSteps.clear();
         }
         pending.clear();
@@ -191,6 +197,20 @@ public final class Document {
         postBefore = null;
         selectionBefore = null;
         notifyListeners();
+        return changed;
+    }
+
+    /** The latest step is always kept. */
+    private void forgetOldSteps() {
+        int steps = 0;
+        long bytes = 0;
+        for (Iterator<Edit> newestFirst = undoSteps.iterator(); newestFirst.hasNext(); ) {
+            bytes += newestFirst.next().bytes();
+            steps++;
+            if (steps > MAX_UNDO_STEPS || steps > 1 && bytes > MAX_UNDO_BYTES) {
+                newestFirst.remove();
+            }
+        }
     }
 
     // ---- History ----------------------------------------------------------------------------

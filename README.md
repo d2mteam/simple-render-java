@@ -10,6 +10,9 @@ Mục tiêu của project: **đơn giản, dễ đọc, kiến trúc rõ ràng**
   texture tự sinh (noise, voronoi, gạch, caro, vải dệt).
 - **Node vật liệu:** node editor giống Shader Editor của Blender: kéo dây giữa các socket, Shift + A để thêm node, thả
   file ảnh vào để tạo node Image Texture. Mỗi vật liệu dùng node được sinh thành một shader GLSL riêng (giống EEVEE).
+- **Sửa hình khối (Edit Mode):** chọn đỉnh, cạnh, mặt rồi di chuyển, xoay, co giãn, extrude, inset, lấp lỗ, xoá.
+- **Đường cong và mảng mặt cong:** chỉ cần đặt vài điểm điều khiển, phần ở giữa được nội suy (tuyến tính, Catmull-Rom,
+  B-spline hoặc Bézier).
 - **Hạt:** nguồn phát là một object trong scene; chỉnh tốc độ phát, tuổi thọ, trọng lực, gió, màu và kích thước theo tuổi;
   va chạm sàn; có mẫu lửa, khói, tia lửa, tuyết.
 - **Hậu kỳ:** HDR, tone mapping (ACES, AgX, Reinhard), bloom, SSAO, FXAA, depth of field, motion blur.
@@ -25,7 +28,7 @@ app ──► ui ──► engine ──► render ──► core
 
 | Module | Việc duy nhất |
 | --- | --- |
-| `core` | Dữ liệu: mesh, vật liệu, texture, đèn, hạt, scene. Không OpenGL, không JavaFX |
+| `core` | Dữ liệu: mesh, đường cong và các phép sửa chúng, vật liệu, texture, đèn, hạt, scene. Không OpenGL, không JavaFX |
 | `render` | Vẽ một `SceneSnapshot` bằng OpenGL |
 | `engine` | Giữ render thread; là phần render duy nhất UI được gọi |
 | `importer` | Đọc file model (OBJ + MTL, glTF / GLB) thành mesh và vật liệu của `core` |
@@ -65,12 +68,76 @@ Cần JDK 21. Gradle tự tìm JDK đã cài (JAVA_HOME, `/usr/lib/jvm`, `~/.jdk
 | Tiến / lùi | Lăn chuột |
 | Xoay quanh / kéo ngang | Kéo chuột giữa / Shift + kéo chuột giữa |
 | Nhìn vào vùng chọn | **F** |
+| Sửa hình của mesh đang chọn | **Tab** (xem [Edit Mode](#edit-mode)) |
 
-Thêm object bằng menu **Add** (hình cơ bản, đèn, nguồn hạt); thuộc tính nằm ở các tab *Object*, *World*, *Render* bên phải.
+Thêm object bằng menu **Add** (hình cơ bản, đường cong, mảng mặt cong, đèn, nguồn hạt); thuộc tính nằm ở các tab
+*Object*, *World*, *Render* bên phải.
 
 Để dùng vật liệu mẫu: chọn một mesh, rồi ở tab *Object*, dòng *Preset*, bấm **Choose…** và chọn trong nhóm *Plastic*,
 *Metal*, *Fabric* hay *Other*. Mẫu thay toàn bộ vật liệu cũ (Ctrl + Z để lấy lại); sau đó mọi giá trị và texture đều chỉnh
 tiếp được.
+
+### Edit Mode
+
+Chọn một mesh rồi bấm **Tab** (hoặc nút **Edit Mode** trên thanh công cụ) để sửa hình của nó; bấm **Tab** lần nữa để
+thoát. Các cạnh của mesh hiện ra, phần đang chọn có màu cam. Chỉ chọn được những gì nhìn thấy; muốn chọn phía sau thì
+xoay camera ra đó.
+
+| Thao tác | Phím / chuột |
+| --- | --- |
+| Chọn theo đỉnh / cạnh / mặt | **1** / **2** / **3** |
+| Chọn | Click trái; Shift + click để chọn thêm / bỏ chọn; kéo để chọn theo khung (Shift: chọn thêm, Ctrl: bỏ bớt); **A** chọn hoặc bỏ chọn tất cả |
+| Di chuyển / xoay / co giãn | **G** / **R** / **S**, giống như với object |
+| Extrude: kéo mặt hoặc cạnh ra khỏi khối | **E**; mặt đi theo hướng nó nhìn về, bấm **X Y Z** để đổi hướng. Ctrl + click: extrude thẳng tới chỗ chuột |
+| Inset: tạo mặt nhỏ hơn bên trong mặt đang chọn | **I**, rê chuột về phía giữa |
+| Fill: lấp lỗ, nối các đỉnh thành mặt, hoặc gộp các mặt thành một | **F** |
+| Xoá phần đang chọn | **X** hoặc Del |
+| Tô bóng mịn / phẳng | Nút **Smooth** / **Flat** ở góc khung nhìn |
+| Xoay quanh phần đang chọn | Kéo chuột giữa |
+
+Ví dụ, để làm một cái cốc từ scene mặc định: click khối *Cube* rồi bấm **X** để xoá nó, **Add → Mesh → Cylinder**, bấm
+**Tab** rồi **3**, click mặt trên; **I**, gõ `0.1`, Enter để tạo thành cốc; **E**, gõ `-0.8`, Enter để khoét lòng cốc.
+
+Giới hạn hiện tại:
+
+- Chưa lưu được hình đã sửa ra file model: đóng editor là mất. Chỉ xuất được ảnh PNG.
+- Model đọc từ file chỉ gồm tam giác, nên mỗi mặt chọn được là một tam giác (chọn nhiều mặt rồi bấm **F** để gộp). Mesh
+  trên 200.000 tam giác thì không sửa được.
+- Mặt mới có UV tự động, chiếu thẳng từ hướng mặt đó nhìn về; chưa sửa UV bằng tay được.
+- Chưa có bevel, loop cut, subdivision và mirror.
+
+### Đường cong và mảng mặt cong
+
+**Add → Curve** tạo một cái ống chạy theo đường cong (*Curve*, *Circle*); **Add → Patch** tạo một tấm mặt cong (*Patch*,
+*Vase*). Hình của chúng do vài điểm điều khiển quyết định, phần ở giữa các điểm được nội suy. Bấm **Tab** để sửa các
+điểm; điểm nằm khuất phía sau hay bên trong vẫn hiện và chọn được.
+
+| Thao tác | Phím / chuột |
+| --- | --- |
+| Chọn, di chuyển, xoay, co giãn các điểm | Giống như trong Edit Mode |
+| Vẽ tiếp đường cong | Chọn điểm đầu hoặc điểm cuối, rồi Ctrl + click vào từng chỗ muốn đặt điểm mới (hoặc **E** rồi rê chuột) |
+| Nới rộng mảng | Chọn điểm nằm trên một cạnh của mảng rồi bấm **E**: thêm cả một hàng hoặc một cột điểm |
+| Thêm điểm vào giữa | Chọn các điểm liền nhau rồi bấm nút **Subdivide** |
+| Nối hai đầu đường cong / mở ra lại | **F** hoặc nút **Close**; với mảng thì dùng ô *Closed U* / *Closed V* ở tab *Object* |
+| Xoá điểm | **X** hoặc Del; với mảng phải chọn cả hàng hoặc cả cột |
+
+Tâm đáy của *Vase* là tám điểm nằm cùng một chỗ: kéo khung để chọn cả tám trước khi di chuyển.
+
+Mục *Curve or patch* ở tab *Object* có các giá trị còn lại. *Interpolation* là cách nội suy:
+
+| Interpolation | Đường hoặc mặt đi thế nào |
+| --- | --- |
+| Linear | Thẳng từ điểm này tới điểm kia |
+| Catmull-Rom (mặc định) | Mềm và đi qua mọi điểm; giữa hai điểm có thể phồng ra một chút |
+| B-spline | Đều hơn, không phồng ra, nhưng chỉ đi gần các điểm (trừ hai đầu) |
+| Bezier | Một đường Bézier chung cho tất cả các điểm, nên mỗi điểm kéo theo cả đường |
+
+*Resolution* là số đoạn giữa hai điểm (càng lớn càng mịn), *Radius* là bán kính của ống. Nút **Convert to mesh** đổi
+hình hiện tại thành mesh thường, để sửa tiếp từng mặt trong Edit Mode; sau đó không còn điểm điều khiển nữa (Ctrl + Z để
+lấy lại).
+
+Giới hạn hiện tại: chưa có tay nắm (handle) riêng cho từng điểm như Bézier của Blender, ống có cùng một bán kính suốt
+chiều dài, và mỗi hình có nhiều nhất khoảng 100.000 mặt (nhiều hơn thì Resolution tự giảm).
 
 ### Node editor
 

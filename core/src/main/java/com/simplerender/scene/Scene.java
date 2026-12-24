@@ -26,6 +26,7 @@ public final class Scene {
     private final List<SceneObject> objects = new ArrayList<>();
     private final Map<Long, ParticleSystem> particleSystems = new HashMap<>(); // by object id
     private Environment environment = Environment.DEFAULT;
+    private EditOverlay editOverlay; // null unless a mesh is being edited
 
     /** An empty scene: no objects and no lights except the sky. */
     public Scene() {
@@ -72,7 +73,7 @@ public final class Scene {
                 }
             }
         }
-        return new SceneSnapshot(camera.snapshot(), environment, lights, meshes, particles);
+        return new SceneSnapshot(camera.snapshot(), environment, lights, meshes, particles, editOverlay);
     }
 
     // ---- Objects ----------------------------------------------------------------------------
@@ -122,6 +123,11 @@ public final class Scene {
     public synchronized void remove(long id) {
         objects.removeIf(object -> object.id() == id);
         particleSystems.remove(id);
+    }
+
+    /** What to draw over the picture while a mesh is being edited, or {@code null}. */
+    public synchronized void setEditOverlay(EditOverlay editOverlay) {
+        this.editOverlay = editOverlay;
     }
 
     // ---- Environment and camera -------------------------------------------------------------

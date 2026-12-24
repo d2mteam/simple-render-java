@@ -19,6 +19,7 @@ import org.slf4j.LoggerFactory;
  *   AmbientOcclusionPass  darker corners       ──► sceneTarget
  *   ParticlePass          particles            ──► sceneTarget
  *   PostProcessPass       sceneTarget          ──► finalTarget (8 bit colour)
+ *   EditOverlayPass       edges of a mesh      ──► finalTarget, while it is being edited
  *   read back             finalTarget          ──► FrameListener (BGRA bytes)
  * </pre>
  *
@@ -36,6 +37,7 @@ public final class Renderer implements AutoCloseable {
     private final AmbientOcclusionPass ambientOcclusionPass;
     private final ParticlePass particlePass;
     private final PostProcessPass postProcessPass;
+    private final EditOverlayPass editOverlayPass;
     private RenderTarget sceneTarget;
     private RenderTarget finalTarget;
     private PostProcessSettings postProcessSettings = new PostProcessSettings();
@@ -49,6 +51,7 @@ public final class Renderer implements AutoCloseable {
             ambientOcclusionPass = new AmbientOcclusionPass(pool);
             particlePass = new ParticlePass();
             postProcessPass = new PostProcessPass(pool);
+            editOverlayPass = new EditOverlayPass();
             createTargets(1, 1);
         } catch (RuntimeException e) {
             context.close(); // e.g. a shader failed to compile
@@ -64,6 +67,7 @@ public final class Renderer implements AutoCloseable {
         }
         particlePass.render(scene, sceneTarget);
         postProcessPass.render(sceneTarget, finalTarget, scene.camera(), postProcessSettings);
+        editOverlayPass.render(scene.editOverlay(), scene.camera(), sceneTarget, finalTarget);
         readBack(output);
         pool.endFrame();
         scenePass.endFrame();
@@ -98,6 +102,7 @@ public final class Renderer implements AutoCloseable {
         ambientOcclusionPass.close();
         particlePass.close();
         postProcessPass.close();
+        editOverlayPass.close();
         pool.close();
         sceneTarget.close();
         finalTarget.close();

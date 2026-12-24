@@ -14,7 +14,7 @@ import javafx.scene.layout.VBox;
 
 /**
  * The "Object" tab: name, visibility, position, rotation and scale of the active object, and
- * whatever its content has (material, light or emitter).
+ * whatever its content has (curve, material, light or emitter).
  *
  * <p>The rows are made once for each object and kept up to date with {@link Form#refresh}; they
  * are made again only when another object, or an object of another kind, becomes active.
@@ -92,7 +92,10 @@ final class ObjectProperties {
                 (o, v) -> o.withTransform(o.transform().withScale(v)));
 
         switch (object.content()) {
-            case ObjectContent.Mesh mesh -> MaterialRows.addTo(form, executor, status, openNodes);
+            case ObjectContent.Mesh mesh -> {
+                SplineRows.addTo(form);
+                MaterialRows.addTo(form, executor, status, openNodes);
+            }
             case ObjectContent.Lamp lamp -> LightRows.addTo(form);
             case ObjectContent.Emitter emitter -> EmitterRows.addTo(form);
         }

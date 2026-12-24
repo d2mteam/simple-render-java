@@ -222,12 +222,13 @@ public final class Engine {
     }
 
     private void renderCaptures(Renderer renderer, SceneSnapshot snapshot) {
+        SceneSnapshot plain = snapshot.withoutEditOverlay();
         Capture capture;
         while ((capture = requestedCaptures.poll()) != null) {
             CompletableFuture<CapturedImage> result = capture.result();
             try {
                 renderer.resize(capture.size().width(), capture.size().height());
-                renderer.render(snapshot,
+                renderer.render(plain,
                         (pixels, width, height) -> result.complete(CapturedImage.copyOf(pixels, width, height)));
             } catch (RuntimeException | OutOfMemoryError e) {
                 result.completeExceptionally(e); // too large, probably; the view goes on

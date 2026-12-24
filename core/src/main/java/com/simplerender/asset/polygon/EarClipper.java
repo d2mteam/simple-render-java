@@ -1,4 +1,4 @@
-package com.simplerender.importer.obj;
+package com.simplerender.asset.polygon;
 
 /**
  * Cuts polygons into triangles by clipping ears, which also gets concave polygons right. A fan of
@@ -12,7 +12,7 @@ package com.simplerender.importer.obj;
  * of it is then cut as a fan. The result is always size - 2 triangles that turn the same way as the
  * polygon. An instance reuses its buffers, so it is for one thread.
  */
-final class EarClipper {
+public final class EarClipper {
     private double[] xs = new double[0];
     private double[] ys = new double[0];
     private int[] before = new int[0];
@@ -24,7 +24,7 @@ final class EarClipper {
      *
      * @param points x, y and z of every corner, in order around the polygon
      */
-    int triangulate(float[] points, int size, int[] triangles) {
+    public int triangulate(float[] points, int size, int[] triangles) {
         if (size < 3) {
             return 0;
         }

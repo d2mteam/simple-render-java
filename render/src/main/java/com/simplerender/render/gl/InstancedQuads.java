@@ -11,14 +11,18 @@ import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL33;
 
 /**
- * Draws many quads with one call. The vertex shader gets the attributes of one quad (they are sent
- * again for every {@link #draw}) and places its corners, numbered 0 to 3 by {@code gl_VertexID}.
+ * Draws many quads with one call. The vertex shader gets the attributes of one quad and places its corners,
+ * numbered 0 to 3 by {@code gl_VertexID}.
+ *
+ * <p>Quads that change all the time are written with {@link #begin} and {@link #draw} for every frame; others are
+ * sent once with {@link #load} and then drawn with {@link #drawAgain}.
  */
 public final class InstancedQuads implements AutoCloseable {
     private final int floatsPerQuad;
     private final int vertexArray;
     private final int buffer;
     private FloatBuffer data = BufferUtils.createFloatBuffer(0);
+    private int count; // of the quads that the GPU has
 
     /** @param attributeSizes how many floats the attribute at location 0, 1, 2, ... has */
     public InstancedQuads(int... attributeSizes) {
@@ -52,8 +56,21 @@ public final class InstancedQuads implements AutoCloseable {
         data.flip();
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, buffer);
         GL15.glBufferData(GL15.GL_ARRAY_BUFFER, data, GL15.GL_STREAM_DRAW);
+        count = data.limit() / floatsPerQuad;
+        drawAgain();
+    }
+
+    /** Sends the attributes of all quads, without drawing them yet. */
+    public void load(float[] attributes) {
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, buffer);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, attributes, GL15.GL_DYNAMIC_DRAW);
+        count = attributes.length / floatsPerQuad;
+    }
+
+    /** Draws the quads that were sent last. */
+    public void drawAgain() {
         GL30.glBindVertexArray(vertexArray);
-        GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, data.limit() / floatsPerQuad);
+        GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, count);
         GL30.glBindVertexArray(0);
     }
 

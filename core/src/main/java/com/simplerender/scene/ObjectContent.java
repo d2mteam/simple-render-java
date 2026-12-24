@@ -14,6 +14,10 @@ public sealed interface ObjectContent {
      *                    object's own {@link Transform} (column-major)
      */
     record Mesh(MeshData mesh, MaterialData material, float[] localMatrix) implements ObjectContent {
+        public Mesh withMesh(MeshData mesh) {
+            return new Mesh(mesh, material, localMatrix);
+        }
+
         public Mesh withMaterial(MaterialData material) {
             return new Mesh(mesh, material, localMatrix);
         }

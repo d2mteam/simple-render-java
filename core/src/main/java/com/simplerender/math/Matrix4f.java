@@ -129,6 +129,23 @@ public final class Matrix4f {
                 m[2] * d.x() + m[6] * d.y() + m[10] * d.z());
     }
 
+    /** Whether a transform turns shapes into their mirror image, so that the front of triangles becomes their back. */
+    public static boolean isMirroring(float[] m) {
+        return volumeScale(m) < 0;
+    }
+
+    /** How much longer a transform makes things; if that depends on their direction, the average. */
+    public static float averageScale(float[] m) {
+        return (float) Math.cbrt(Math.abs(volumeScale(m)));
+    }
+
+    /** The determinant without the translation. */
+    private static float volumeScale(float[] m) {
+        return m[0] * (m[5] * m[10] - m[6] * m[9])
+                - m[4] * (m[1] * m[10] - m[2] * m[9])
+                + m[8] * (m[1] * m[6] - m[2] * m[5]);
+    }
+
     /**
      * General inverse.
      *
