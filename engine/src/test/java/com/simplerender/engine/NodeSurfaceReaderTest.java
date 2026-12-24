@@ -21,7 +21,6 @@ import com.simplerender.asset.node.ShaderNode;
 import com.simplerender.asset.node.SocketType;
 import com.simplerender.math.Vector3f;
 import com.simplerender.render.Renderer;
-import com.simplerender.render.ShaderLibrary;
 import com.simplerender.scene.CameraSnapshot;
 import com.simplerender.scene.Environment;
 import com.simplerender.scene.PostProcessSettings;
@@ -59,7 +58,7 @@ class NodeSurfaceReaderTest {
     void cpuGivesTheNumbersOfTheGpu() {
         Renderer renderer = null;
         try {
-            renderer = new Renderer(ShaderLibrary.DEFAULT_SCENE_SHADER);
+            renderer = new Renderer();
         } catch (IllegalStateException e) {
             // Only a missing display or driver is a reason to skip; a broken shader is a failure.
             Assumptions.assumeFalse(String.valueOf(e.getMessage()).startsWith("Could not"), e.getMessage());

@@ -9,7 +9,7 @@ import javafx.application.Application;
  * <pre>
  *   --project &lt;file.srp&gt; project to open at start-up
  *   --model &lt;file&gt;      model to load at start-up (.obj, .gltf, .glb); added to the project if both are given
- *   --shader &lt;name&gt;     pbr | debug_mesh
+ *   --view &lt;mode&gt;       wireframe | solid | material | rendered (if not given) | normals
  *   --max-frames &lt;n&gt;   quit after n frames (handy for smoke tests)
  *   --export &lt;file.png&gt; render the start scene, or the project, (1920 x 1080) after --max-frames frames
  *                       (120 if not given), save it as a PNG and quit

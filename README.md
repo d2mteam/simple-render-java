@@ -25,6 +25,8 @@ Mục tiêu của project: **đơn giản, dễ đọc, kiến trúc rõ ràng**
 - **Xuất ảnh** PNG tới gấp đôi 4K, vẽ như trong viewport hoặc bằng path tracing (bóng đổ, phản chiếu, khúc xạ và ánh sáng
   gián tiếp đều đúng).
 - **Editor:** object xếp thành cây cha – con, bảng thuộc tính, click để chọn, phím G / R / S, undo / redo.
+- **Chế độ xem** như *viewport shading* của Blender: khung dây, khối trơn không texture, vật liệu dưới ánh sáng studio,
+  ảnh hoàn chỉnh, và màu theo normal.
 - **File dự án** (`.srp`): lưu toàn bộ scene để mở lại và làm tiếp. Đóng editor khi chưa lưu thì được hỏi; chương trình
   bị tắt đột ngột thì lần mở sau lấy lại được phần chưa lưu.
 - **Nạp model** OBJ + MTL và glTF / GLB (có Draco); **xuất model** ra GLB, mở lại thì sửa tiếp được.
@@ -66,7 +68,7 @@ hay `importer` gọi `engine`) thì Gradle báo lỗi biên dịch ngay.
 | `--model <file>` | Model nạp lúc khởi động (`.obj`, `.gltf`, `.glb`) |
 | `--clip <tên hoặc số>` | Đi với `--model`: clip animation được chạy, thay cho clip đầu tiên (số đếm từ 1) |
 | `--time <giây>` | Thời điểm bắt đầu của animation; đi với `--export` thì ảnh chụp đúng lúc đó |
-| `--shader <name>` | `pbr` (mặc định) hoặc `debug_mesh` (tô màu theo normal) |
+| `--view <tên>` | [Chế độ xem](#chế-độ-xem) lúc đầu: `wireframe`, `solid`, `material`, `rendered` (mặc định) hoặc `normals` |
 | `--max-frames <n>` | Tự thoát sau n frame (dùng cho smoke test) |
 | `--export <file.png>` | Render scene khởi động ở 1920 x 1080 sau `--max-frames` frame (mặc định 120), lưu PNG rồi thoát |
 | `--samples <n>` | Đi với `--export`: vẽ ảnh bằng path tracing, n tia cho mỗi pixel |
@@ -95,6 +97,7 @@ Nếu một model rất lớn báo thiếu bộ nhớ thì nâng mức đó lên
 | Tiến / lùi | Lăn chuột |
 | Xoay quanh / kéo ngang | Kéo chuột giữa / Shift + kéo chuột giữa |
 | Nhìn vào vùng chọn | **F** |
+| Đổi chế độ xem | **Z**, hoặc hàng nút ở góc khung nhìn (xem [Chế độ xem](#chế-độ-xem)) |
 | Sửa hình của mesh, hoặc dựng bộ xương đang chọn | **Tab** (xem [Edit Mode](#edit-mode) và [Xương](#xương-dựng-và-tạo-dáng)) |
 | Tạo dáng cho bộ xương | Ctrl + Tab |
 
@@ -104,6 +107,18 @@ nằm ở các tab *Object*, *World*, *Render* bên phải.
 Để dùng vật liệu mẫu: chọn một mesh, rồi ở tab *Object*, dòng *Preset*, bấm **Choose…** và chọn trong nhóm *Plastic*,
 *Metal*, *Fabric* hay *Other*. Mẫu thay toàn bộ vật liệu cũ (Ctrl + Z để lấy lại); sau đó mọi giá trị và texture đều chỉnh
 tiếp được.
+
+### Chế độ xem
+
+Đổi bằng hàng nút ở góc trên bên phải khung nhìn, hoặc bấm **Z** để mở menu ngay tại chuột.
+
+| Chế độ | Để xem gì |
+| --- | --- |
+| *Wireframe* | Chỉ có cạnh, kể cả cạnh ở phía sau. Trong Edit Mode thì chọn được cả đỉnh và cạnh ở phía sau |
+| *Solid* | Hình khối màu xám, không có vật liệu và texture. Đèn đi theo camera nên nhìn từ đâu cũng rõ |
+| *Material* | Vật liệu và texture dưới ánh sáng studio có sẵn, dù scene có đèn hay không |
+| *Rendered* | Ảnh hoàn chỉnh với đèn, môi trường và hiệu ứng của scene |
+| *Normals* | Bề mặt quay về hướng nào, hiện bằng màu; để kiểm tra normal map và chỗ tô bóng mịn hay phẳng |
 
 ### Cây object
 
@@ -159,7 +174,7 @@ mesh đang hiện (xem [Xuất và mở lại model](#xuất-và-mở-lại-mode
 
 Chọn một mesh rồi bấm **Tab** (hoặc nút **Edit Mode** trên thanh công cụ) để sửa hình của nó; bấm **Tab** lần nữa để
 thoát. Các cạnh của mesh hiện ra, phần đang chọn có màu cam. Chỉ chọn được những gì nhìn thấy; muốn chọn phía sau thì
-xoay camera ra đó.
+xoay camera ra đó, hoặc bấm **Z** và chọn *Wireframe*.
 
 | Thao tác | Phím / chuột |
 | --- | --- |
@@ -311,7 +326,7 @@ clip khác.
 
 Nút **Export PNG…** hỏi kích thước ảnh và cách vẽ:
 
-- *Real time*: giống hệt trong viewport, có ngay.
+- *Real time*: giống hệt trong viewport, kể cả chế độ xem đang chọn; có ngay.
 - *Path tracing*: đi theo đường của từng tia sáng, nên bóng đổ mềm, phản chiếu, khúc xạ qua kính và ánh sáng hắt giữa các
   vật đều đúng. Ảnh càng nhiều *Samples* thì càng ít hạt nhiễu, và thời gian tăng theo đúng bấy nhiêu; *Denoise* làm mịn
   phần nhiễu còn lại.

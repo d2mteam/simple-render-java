@@ -97,7 +97,23 @@ final class MeshDataConverter {
         for (int i = 0; i < indices.length; i++) {
             indices[i] = vertexAt[corners.first()[triangles.faces()[i / 3]] + triangles.corners()[i]];
         }
-        return MeshData.takingOver(positions, normals, uvs0, uvs1, indices, shape);
+        return MeshData.takingOver(positions, normals, uvs0, uvs1, indices, innerSides(faces, triangles), shape);
+    }
+
+    /** See {@link MeshData#takingOver}: the sides of triangles that do not connect neighbouring corners of a face. */
+    private static byte[] innerSides(List<Face> faces, PolygonMesh.Triangles triangles) {
+        if (triangles.faces().length == faces.size()) {
+            return null; // all faces are triangles
+        }
+        byte[] inner = new byte[triangles.faces().length];
+        for (int i = 0; i < triangles.corners().length; i++) {
+            int size = faces.get(triangles.faces()[i / 3]).size();
+            int steps = Math.abs(triangles.corners()[i] - triangles.corners()[i % 3 == 2 ? i - 2 : i + 1]);
+            if (steps != 1 && steps != size - 1) {
+                inner[i / 3] |= (byte) (1 << i % 3);
+            }
+        }
+        return inner;
     }
 
     static int[] firstCorners(List<Face> faces) {

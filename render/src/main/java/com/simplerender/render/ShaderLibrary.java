@@ -5,7 +5,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -22,37 +21,27 @@ public final class ShaderLibrary {
     private static final Logger logger = LoggerFactory.getLogger(ShaderLibrary.class);
     private static final Pattern INCLUDE = Pattern.compile("(?m)^#include \"([^\"]+)\"\\s*$");
 
-    public static final String DEFAULT_SCENE_SHADER = "pbr";
-
-    /** Fragment shaders that can draw the scene. Each one is used with {@code mesh.vert}. */
-    public static final List<String> SCENE_SHADERS = List.of(DEFAULT_SCENE_SHADER, "debug_mesh");
-
     private ShaderLibrary() {
     }
 
-    /** Returns {@code name} if it is a known scene shader, otherwise the default one. */
-    public static String resolveSceneShader(String name) {
-        if (SCENE_SHADERS.contains(name)) {
-            return name;
-        }
-        logger.warn("Unknown shader '{}', using '{}'", name, DEFAULT_SCENE_SHADER);
-        return DEFAULT_SCENE_SHADER;
+    /** The shader that draws meshes with their material in the light of the scene. */
+    static ShaderProgram loadSceneShader() {
+        return loadSceneShader(null);
     }
 
-    static ShaderProgram loadSceneShader(String name) {
-        return load("mesh.vert", resolveSceneShader(name) + ".frag");
+    /** A faster one, for materials that {@link MaterialBinder#isSimple}. */
+    static ShaderProgram loadSimpleSceneShader() {
+        return loadSceneShader("#define SIMPLE_MATERIAL\n" + readFile("material.glsl"));
     }
 
-    /** A faster scene shader, for materials that {@link MaterialBinder#isSimple}. */
-    static ShaderProgram loadSimpleSceneShader(String name) {
-        return load("mesh.vert", resolveSceneShader(name) + ".frag",
-                "#define SIMPLE_MATERIAL\n" + readFile("material.glsl"));
+    /** One for transmissive materials, which also shows what is behind them. */
+    static ShaderProgram loadGlassSceneShader() {
+        return loadSceneShader("#define TRANSMISSION\n" + readFile("material.glsl"));
     }
 
-    /** A scene shader for transmissive materials, which also shows what is behind them. */
-    static ShaderProgram loadGlassSceneShader(String name) {
-        return load("mesh.vert", resolveSceneShader(name) + ".frag",
-                "#define TRANSMISSION\n" + readFile("material.glsl"));
+    /** @param materialSource see {@link #load(String, String, String)} */
+    static ShaderProgram loadSceneShader(String materialSource) {
+        return load("mesh.vert", "pbr.frag", materialSource);
     }
 
     /** A program that runs {@code fragmentFile} for every pixel of a full-screen quad. */

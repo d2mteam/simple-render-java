@@ -30,7 +30,7 @@ final class MeshTools implements PartTools {
         this.document = document;
         this.status = status;
         this.view = view;
-        editor = new MeshEditor(document, status);
+        editor = new MeshEditor(document, status, view::seesThrough);
         bar = new EditBar(editor, new EditBar.Starters(this::startExtrude, this::startInset, this::startBevel,
                 () -> startLoopCut(false), this::startDuplicate), view::focus);
         editor.addListener(() -> {

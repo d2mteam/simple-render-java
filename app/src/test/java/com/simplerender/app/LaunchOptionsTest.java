@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import com.simplerender.engine.EngineConfig;
+import com.simplerender.scene.ViewMode;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -19,9 +20,9 @@ class LaunchOptionsTest {
     @Test
     void acceptsBothOptionStyles() {
         LaunchOptions options = LaunchOptions.parse(
-                List.of("--model", "test.obj", "--shader=debug_mesh", "--max-frames", "10"));
+                List.of("--model", "test.obj", "--view=solid", "--max-frames", "10"));
         assertEquals(Path.of("test.obj"), options.modelPath());
-        assertEquals("debug_mesh", options.engineConfig().shaderName());
+        assertEquals(ViewMode.SOLID, options.engineConfig().viewMode());
         assertEquals(10, options.engineConfig().maxFrames());
     }
 

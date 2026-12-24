@@ -60,7 +60,7 @@ app ──► ui ──► engine ──► render ──► core
 Vòng lặp nằm trong `Engine.runLoop()` trên thread `render-thread`:
 
 ```
-1. áp các yêu cầu mới nhất từ UI: resize, đổi shader, post-process settings, chụp ảnh PNG
+1. áp các yêu cầu mới nhất từ UI: resize, đổi chế độ xem, post-process settings, chụp ảnh PNG
 2. scene.update(dt, input)       camera di chuyển, các ParticleSystem chạy mô phỏng, đồng hồ animation chạy tiếp
 3. scene.snapshot()              chép camera, môi trường, đèn, mesh (đã uốn theo animation và xương) và hạt đang hiện
 4. renderer.render(snapshot)
@@ -79,6 +79,15 @@ và object trong suốt (`BLEND`) vẽ sau, xếp chung với nhau từ xa tới
 alpha premultiplied để vẫn giữ được phản chiếu; phần ánh sáng nó phản chiếu thì không đi xuyên qua nó, nên rìa đục hơn ở
 giữa. Kính có ghi depth, vì DOF và overlay của Edit Mode cần biết nó nằm ở đâu.
 `doubleSided = false` thì bỏ mặt sau, kể cả khi object bị lật bằng scale âm.
+
+**Chế độ xem** (`ViewMode`): `RENDERED` là các bước ở trên. Những chế độ khác bỏ bớt hậu kỳ (`Renderer.previewEffects`):
+
+- `MATERIAL` và `NORMALS` cũng đi qua `ScenePass`, nhưng `StudioLight` thay đèn và môi trường của scene bằng một căn
+  phòng có sẵn ba đèn mềm. `NORMALS` bật `uShowNormals` trong `pbr.frag`, nên vật liệu node cũng có nó.
+- `SOLID` và `WIREFRAME` dùng `ShapePass` thay cho `ScenePass` và không đọc tới vật liệu. `WIREFRAME` vẽ
+  `MeshData.lines()`: cạnh của các đa giác, không có những đường chỉ để cắt chúng thành tam giác. Nó không ghi depth,
+  nên overlay của Edit Mode cũng hiện cả phía sau.
+- Path tracing không phụ thuộc vào chế độ xem.
 
 ## 5. Thread
 
@@ -118,6 +127,10 @@ Những thứ khác cũng tự trả lại bộ nhớ:
 - Ảnh HDRI trên GPU được giữ thêm 120 frame sau khi môi trường thôi dùng nó, để chuyển qua lại thì không phải upload
   lại, rồi bị xoá.
 - Shader của vật liệu node (`NodeMaterials`) không được dùng trong 120 frame thì bị xoá.
+
+Trong chế độ xem không có vật liệu, những frame đó không tính cho texture và shader; ánh sáng studio cũng có
+`EnvironmentPass` riêng. Nhờ vậy quay lại `RENDERED` thì mọi thứ còn nguyên, không phải upload lại (một ảnh HDRI 4K mất
+khoảng 0,15 giây).
 
 | Texture unit | Dùng cho |
 | --- | --- |
@@ -174,7 +187,7 @@ GPU tích hợp dùng chung RAM với cả máy, nên thứ gì lớn lên theo 
 - `principled.glsl` khác bài báo của Disney ở hai lớp ngoài, vốn làm theo glTF và Blender 4: sheen dùng công thức vi sợi
   "Charlie", vì sheen của bài báo quá yếu để thấy được trên nhung; clearcoat mạnh như sơn thật, không phải một phần tư.
   Lớp ngoài phản chiếu bao nhiêu thì các lớp trong nhận ít đi bấy nhiêu.
-- Mỗi scene shader được biên dịch thành hai bản. Vật liệu có `subsurface`, `anisotropic`, `sheen`, `clearcoat` và
+- `pbr.frag` được biên dịch thành hai bản. Vật liệu có `subsurface`, `anisotropic`, `sheen`, `clearcoat` và
   `transmission` đều bằng 0 (`MaterialBinder.isSimple`) dùng bản `SIMPLE_MATERIAL`, trong đó trình biên dịch GLSL bỏ hẳn
   phần tính những thứ này. Bản thứ ba, `TRANSMISSION`, chỉ được biên dịch khi trong scene có kính.
   Ví dụ Sponza với 5 đèn ở 1920 x 1080, trên GPU tích hợp, mất khoảng 33 ms mỗi frame với bản này, và 42–50 ms nếu mọi
@@ -446,7 +459,7 @@ vẽ thành ống (`Tube`); mảng có nhiều hàng.
 - **Trong Edit Mode:** `PolygonMesh` và `Spline` cùng implement `Shape`. `cage()` là phần người dùng thấy và chọn được:
   với đa giác là chính nó, với spline là các điểm điều khiển và đường nối giữa chúng. Nhờ vậy việc chọn, vẽ overlay, G /
   R / S và undo dùng chung một đường cho cả hai; điểm điều khiển thường nằm trong ống hoặc sau mặt cong nên overlay và
-  `ElementPicker` nhìn xuyên qua mọi thứ (`seeThrough`).
+  `ElementPicker` nhìn xuyên qua mọi thứ (`seeThrough`). Trong chế độ xem `WIREFRAME`, đa giác cũng vậy.
 - **Phép sửa điểm** (`SplineOperations`) phải giữ cho mảng luôn là một lưới, nên chỉ thêm và bớt cả hàng hoặc cả cột.
   Phép sửa chỉ viết cho cột; với hàng thì mảng được xoay lại để hàng thành cột.
 
@@ -467,8 +480,8 @@ G / R / S), và hỏi `EditorMode` là OBJECT, EDIT hay POSE. `MeshTools` và `B
 
 ## 14. Mở rộng
 
-- **Thêm scene shader:** tạo `shaders/<tên>.frag` (dùng chung `mesh.vert`, `#include "material.glsl"`), thêm tên vào
-  `ShaderLibrary.SCENE_SHADERS`; nó tự xuất hiện trong ô chọn view mode của UI.
+- **Thêm chế độ xem:** thêm một hằng vào `ViewMode`, vẽ nó trong `Renderer.render()`, rồi thêm tên và lời giải thích vào
+  `ViewBar`; nó tự có trong menu của phím Z và trong tham số `--view`.
 - **Thêm vật liệu mẫu:** thêm một hằng vào `MaterialPreset` và một nhánh trong `material()`; nó tự có trong menu *Preset*.
 - **Thêm hoa văn tự sinh:** thêm một `ProceduralTexture.Kind` (trình biên dịch chỉ ra các `switch` còn thiếu), viết nó
   trong `ProceduralPattern`, rồi thêm tên vào `TextureEditor.Source`.
@@ -501,11 +514,11 @@ G / R / S), và hỏi `EditorMode` là OBJECT, EDIT hay POSE. `MeshTools` và `B
 
 - `./gradlew test`: một số test nhỏ cho phần dễ sai: phép tính ma trận và góc xoay, cây object, picking, undo, mô phỏng
   hạt, các phép sửa mesh và xương, nội suy đường cong và mảng, animation, đọc file `.hdr`, importer OBJ và glTF, ghi GLB
-  và file dự án rồi đọc lại, tự động lưu, graph node và việc sửa graph trong editor. Ngoài ra có vài test render thật
-  (dùng `TestRenderer`), lưu ảnh vào `render/build/renders/`; `NodeMaterialsTest` kiểm tra vật liệu sau *Use Nodes* cho
-  ảnh giống vật liệu thường (sai khác trung bình dưới 1/255); `MaterialPresetsTest` vẽ mọi vật liệu mẫu
-  (`material-presets.png`) và kiểm tra rằng trong một căn phòng trắng không mẫu nào sáng hơn tường, tức là không phản
-  chiếu nhiều hơn ánh sáng nhận được. `PathTracerTest` kiểm tra điều đó cho path tracing, và `NodeSurfaceReaderTest` so
-  vật liệu node trên CPU với GPU.
+  và file dự án rồi đọc lại, tự động lưu, graph node và việc sửa graph trong editor. Ngoài ra có vài test
+  render thật (dùng `TestRenderer`), lưu ảnh vào `render/build/renders/`; `ViewModesTest` vẽ một khối hộp trong cảnh tối
+  ở cả năm chế độ xem; `NodeMaterialsTest` kiểm tra vật liệu sau *Use Nodes* cho ảnh giống vật liệu thường (sai khác
+  trung bình dưới 1/255); `MaterialPresetsTest` vẽ mọi vật liệu mẫu (`material-presets.png`) và kiểm tra rằng trong một
+  căn phòng trắng không mẫu nào sáng hơn tường, tức là không phản chiếu nhiều hơn ánh sáng nhận được. `PathTracerTest`
+  kiểm tra điều đó cho path tracing, và `NodeSurfaceReaderTest` so vật liệu node trên CPU với GPU.
 - Smoke test app thật: `./gradlew run --args="--model test.obj --max-frames 300"` sẽ tự thoát sau 300 frame;
   `--export out.png` lưu ảnh để xem.

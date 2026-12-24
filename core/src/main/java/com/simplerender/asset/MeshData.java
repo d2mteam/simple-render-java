@@ -30,6 +30,7 @@ public final class MeshData {
     private final int[] indices;
     private final Vector3f boundsCenter;
     private final float boundsRadius;
+    private final byte[] innerSides; // see takingOver
     private final Shape shape;
     private final Object key;
 
@@ -69,18 +70,19 @@ public final class MeshData {
             Shape shape) {
         this(positions.clone(), normals.clone(), tangents == null ? null : tangents.clone(),
                 bitangents == null ? null : bitangents.clone(), uvSetOrFallback(texCoords0, positions.length / 3, null),
-                uvSetOrFallback(texCoords1, positions.length / 3, texCoords0), indices.clone(), shape, null);
+                uvSetOrFallback(texCoords1, positions.length / 3, texCoords0), indices.clone(), null, shape, null);
     }
 
     /** Takes over the arrays; missing tangents are generated. */
     private MeshData(float[] positions, float[] normals, float[] tangents, float[] bitangents, float[] texCoords0,
-            float[] texCoords1, int[] indices, Shape shape, Object key) {
+            float[] texCoords1, int[] indices, byte[] innerSides, Shape shape, Object key) {
         replaceZeroVectors(normals);
         this.positions = positions;
         this.normals = normals;
         this.texCoords0 = texCoords0;
         this.texCoords1 = texCoords1;
         this.indices = indices;
+        this.innerSides = innerSides;
         this.shape = shape;
         this.key = key;
         if (tangents != null && bitangents != null) {
@@ -100,11 +102,13 @@ public final class MeshData {
      * A mesh of these arrays themselves: they are not copied, so the caller must not change them afterwards. Tangents
      * are generated.
      *
-     * @param shape what the triangles were made from
+     * @param innerSides for every triangle, which of its sides are only cuts through a polygon: bit 0 is the side from
+     *                   its first corner to the second, and so on. {@code null} if there are none
+     * @param shape      what the triangles were made from
      */
     public static MeshData takingOver(float[] positions, float[] normals, float[] texCoords0, float[] texCoords1,
-            int[] indices, Shape shape) {
-        return new MeshData(positions, normals, null, null, texCoords0, texCoords1, indices, shape, null);
+            int[] indices, byte[] innerSides, Shape shape) {
+        return new MeshData(positions, normals, null, null, texCoords0, texCoords1, indices, innerSides, shape, null);
     }
 
     /**
@@ -114,13 +118,14 @@ public final class MeshData {
      * @param key see {@link #key()}
      */
     public MeshData deformed(float[] positions, float[] normals, float[] tangents, float[] bitangents, Object key) {
-        return new MeshData(positions, normals, tangents, bitangents, texCoords0, texCoords1, indices, null, key);
+        return new MeshData(positions, normals, tangents, bitangents, texCoords0, texCoords1, indices, innerSides,
+                null, key);
     }
 
     /** The same mesh with another {@link #key}. */
     public MeshData withKey(Object key) {
         return key == this.key ? this : new MeshData(positions, normals, tangents, bitangents, texCoords0, texCoords1,
-                indices, shape, key);
+                indices, innerSides, shape, key);
     }
 
     /**
@@ -189,6 +194,53 @@ public final class MeshData {
     /** Read-only view of {@link #indices()} that does not copy them. */
     public IntBuffer indexBuffer() {
         return IntBuffer.wrap(indices).asReadOnlyBuffer();
+    }
+
+    /**
+     * The edges, for drawing the mesh as wires: the vertices at both ends of each. Of a polygon, that is only its
+     * outline, not how it is cut into triangles.
+     */
+    public int[] lines() {
+        int vertices = positions.length / 3;
+        // The sides of all triangles, by their end with the lower number: those of vertex v are from starts[v] on.
+        int[] starts = new int[vertices + 1];
+        for (int i = 0; i < indices.length; i++) {
+            if (isOuterSide(i)) {
+                starts[Math.min(indices[i], indices[nextCorner(i)]) + 1]++;
+            }
+        }
+        for (int v = 0; v < vertices; v++) {
+            starts[v + 1] += starts[v];
+        }
+        int[] next = starts.clone();
+        int[] ends = new int[starts[vertices]];
+        for (int i = 0; i < indices.length; i++) {
+            if (isOuterSide(i)) {
+                int end = indices[nextCorner(i)];
+                ends[next[Math.min(indices[i], end)]++] = Math.max(indices[i], end);
+            }
+        }
+        int[] lines = new int[ends.length * 2];
+        int length = 0;
+        for (int v = 0; v < vertices; v++) {
+            Arrays.sort(ends, starts[v], starts[v + 1]); // brings the same side of two triangles together
+            for (int i = starts[v]; i < starts[v + 1]; i++) {
+                if (i == starts[v] || ends[i] != ends[i - 1]) {
+                    lines[length++] = v;
+                    lines[length++] = ends[i];
+                }
+            }
+        }
+        return Arrays.copyOf(lines, length);
+    }
+
+    private static int nextCorner(int i) {
+        return i % 3 == 2 ? i - 2 : i + 1;
+    }
+
+    /** Whether the side of a triangle that begins at the corner {@code i} is also one of the polygon. */
+    private boolean isOuterSide(int i) {
+        return innerSides == null || (innerSides[i / 3] >> i % 3 & 1) == 0;
     }
 
     /** Whether the triangles connect the same vertices as those of another mesh, wherever these are. */

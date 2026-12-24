@@ -2,6 +2,7 @@ package com.simplerender.render;
 
 import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.SceneSnapshot;
+import com.simplerender.scene.ViewMode;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -18,10 +19,10 @@ import org.junit.jupiter.api.Assumptions;
 final class TestRenderer implements AutoCloseable {
     private final Renderer renderer;
 
-    TestRenderer(int width, int height, String shader) {
+    TestRenderer(int width, int height) {
         Renderer created = null;
         try {
-            created = new Renderer(shader);
+            created = new Renderer();
         } catch (IllegalStateException e) {
             // Only a missing display or driver is a reason to skip; a broken shader is a failure.
             Assumptions.assumeFalse(String.valueOf(e.getMessage()).startsWith("Could not"), e.getMessage());
@@ -31,12 +32,12 @@ final class TestRenderer implements AutoCloseable {
         renderer.resize(width, height);
     }
 
-    TestRenderer(int width, int height) {
-        this(width, height, ShaderLibrary.DEFAULT_SCENE_SHADER);
-    }
-
     void resize(int width, int height) {
         renderer.resize(width, height);
+    }
+
+    void setViewMode(ViewMode mode) {
+        renderer.setViewMode(mode);
     }
 
     void setPostProcess(PostProcessSettings settings) {

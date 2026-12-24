@@ -26,6 +26,9 @@ public final class GpuMesh implements AutoCloseable {
     private final int indexBuffer;
     private final long bytes;
     private int indexCount;
+    private int lineBuffer; // 0 until the mesh is drawn as lines
+    private int lineIndexCount;
+    private boolean linesOutdated = true;
     private MeshData loaded;
 
     public GpuMesh(MeshData mesh) {
@@ -70,6 +73,7 @@ public final class GpuMesh implements AutoCloseable {
             GL30.glBindVertexArray(vertexArray); // which remembers the index buffer
             GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, indices, GL15.GL_STREAM_DRAW);
             GL30.glBindVertexArray(0);
+            linesOutdated = true;
         }
         loaded = mesh;
     }
@@ -88,10 +92,29 @@ public final class GpuMesh implements AutoCloseable {
         GL30.glBindVertexArray(0);
     }
 
+    /** Draws only the edges, see {@link MeshData#lines}. */
+    public void drawLines() {
+        GL30.glBindVertexArray(vertexArray);
+        if (lineBuffer == 0) {
+            lineBuffer = GL15.glGenBuffers();
+        }
+        GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, lineBuffer);
+        if (linesOutdated) {
+            int[] lines = loaded.lines();
+            lineIndexCount = lines.length;
+            GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, lines, GL15.GL_STATIC_DRAW);
+            linesOutdated = false;
+        }
+        GL11.glDrawElements(GL11.GL_LINES, lineIndexCount, GL11.GL_UNSIGNED_INT, 0);
+        GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indexBuffer); // the vertex array remembers it for draw()
+        GL30.glBindVertexArray(0);
+    }
+
     @Override
     public void close() {
         GL30.glDeleteVertexArrays(vertexArray);
         GL15.glDeleteBuffers(vertexBuffer);
         GL15.glDeleteBuffers(indexBuffer);
+        GL15.glDeleteBuffers(lineBuffer); // 0 is ignored
     }
 }

@@ -46,11 +46,17 @@ final class GpuResourceCache implements AutoCloseable {
         return samplers.computeIfAbsent(sampler, GpuSampler::new);
     }
 
-    /** Called once at the end of every frame, on the render thread: frees what has not been drawn for a while. */
-    void endFrame() {
+    /**
+     * Called once at the end of every frame, on the render thread: frees what has not been drawn for a while.
+     *
+     * @param withMaterials whether the frame showed any; if not, the textures stay for when they are needed again
+     */
+    void endFrame(boolean withMaterials) {
         meshes.endFrame();
         animatedMeshes.endFrame();
-        textures.endFrame();
+        if (withMaterials) {
+            textures.endFrame();
+        }
     }
 
     @Override

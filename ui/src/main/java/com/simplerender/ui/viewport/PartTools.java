@@ -23,6 +23,9 @@ interface PartTools {
         /** Whether the mouse is free to change something. */
         boolean canStart();
 
+        /** Whether surfaces hide nothing, because only edges are drawn. */
+        boolean seesThrough();
+
         /**
          * Lets the mouse change something from now on, see {@link Transformation}.
          *

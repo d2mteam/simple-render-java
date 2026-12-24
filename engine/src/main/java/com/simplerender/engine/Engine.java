@@ -3,14 +3,13 @@ package com.simplerender.engine;
 import com.simplerender.asset.HdrImage;
 import com.simplerender.render.FrameListener;
 import com.simplerender.render.Renderer;
-import com.simplerender.render.ShaderLibrary;
 import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.Scene;
 import com.simplerender.scene.SceneSnapshot;
+import com.simplerender.scene.ViewMode;
 import com.simplerender.trace.PathTracer;
 import com.simplerender.trace.TraceSettings;
 import java.io.IOException;
-import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -61,7 +60,7 @@ public final class Engine {
     private final EngineConfig config;
     private final Scene scene = new Scene();
 
-    private final AtomicReference<String> requestedShader = new AtomicReference<>();
+    private final AtomicReference<ViewMode> requestedViewMode = new AtomicReference<>();
     private final AtomicReference<Size> requestedSize = new AtomicReference<>();
     private final AtomicReference<PostProcessSettings> requestedPostProcess = new AtomicReference<>();
     private final Queue<Capture> requestedCaptures = new ConcurrentLinkedQueue<>();
@@ -110,11 +109,6 @@ public final class Engine {
         return scene;
     }
 
-    /** Names accepted by {@link #requestShader}; the first one is the default. */
-    public List<String> sceneShaders() {
-        return ShaderLibrary.SCENE_SHADERS;
-    }
-
     // ---- Requests from other threads --------------------------------------------------------
 
     /**
@@ -125,8 +119,8 @@ public final class Engine {
         frameCountStart = ready;
     }
 
-    public void requestShader(String shaderName) {
-        requestedShader.set(shaderName);
+    public void requestViewMode(ViewMode mode) {
+        requestedViewMode.set(mode);
     }
 
     public void requestResize(int width, int height) {
@@ -139,8 +133,8 @@ public final class Engine {
     }
 
     /**
-     * Renders one extra picture of the scene as it is now, at any size. The view does not show it
-     * and the simulation does not advance.
+     * Renders one extra picture of the scene as it is now, at any size and in the present view mode. The view does
+     * not show it and the simulation does not advance.
      *
      * <p>The future completes on the render thread, so continue slow work (saving the picture)
      * with one of its {@code ...Async} methods. It fails if the engine is not running.
@@ -205,7 +199,8 @@ public final class Engine {
 
     private void runLoop(EngineHost host) {
         Throwable failure = null;
-        try (Renderer renderer = new Renderer(config.shaderName())) {
+        try (Renderer renderer = new Renderer()) {
+            renderer.setViewMode(config.viewMode());
             long frameBudgetNanos = config.targetFps() > 0 ? TimeUnit.SECONDS.toNanos(1) / config.targetFps() : 0;
             long previousFrameStart = System.nanoTime();
             int frameCount = 0;
@@ -269,9 +264,9 @@ public final class Engine {
             viewSize = size;
             renderer.resize(size.width(), size.height());
         }
-        String shader = requestedShader.getAndSet(null);
-        if (shader != null) {
-            renderer.setSceneShader(shader);
+        ViewMode viewMode = requestedViewMode.getAndSet(null);
+        if (viewMode != null) {
+            renderer.setViewMode(viewMode);
         }
         PostProcessSettings postProcess = requestedPostProcess.getAndSet(null);
         if (postProcess != null) {

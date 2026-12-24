@@ -49,26 +49,17 @@ final class NodeMaterials implements AutoCloseable {
     private final IdleCache<NodeGraph, GeneratedMaterial> generated =
             new IdleCache<>(NodeShaderGenerator::generate, graph -> { }, graph -> 0, Long.MAX_VALUE);
     private final Map<String, Structure> structures = new HashMap<>();
-    private String sceneFragment;
-    private Consumer<ShaderProgram> sceneInit = program -> { };
+    private final Consumer<ShaderProgram> sceneInit;
     private Pass pass = Pass.SCENE;
     private Consumer<ShaderProgram> setup = program -> { };
     private long passNumber;
     private long frame;
     private int boundImages;
 
-    NodeMaterials(GpuResourceCache resources) {
+    /** @param sceneInit runs on every new scene program, to assign the texture units of its other maps */
+    NodeMaterials(GpuResourceCache resources, Consumer<ShaderProgram> sceneInit) {
         this.resources = resources;
-    }
-
-    /**
-     * Sets which fragment shader draws the scene, e.g. {@code pbr.frag}. Programs made for another one are
-     * deleted. {@code init} runs on every new scene program, to assign the texture units of its other maps.
-     */
-    void setSceneShader(String fragmentFile, Consumer<ShaderProgram> init) {
-        structures.values().forEach(structure -> close(structure.scene));
-        sceneFragment = fragmentFile;
-        sceneInit = init;
+        this.sceneInit = sceneInit;
     }
 
     /** Starts a drawing pass; {@code setup} gets each program once, in use, before the first draw it makes. */
@@ -159,7 +150,8 @@ final class NodeMaterials implements AutoCloseable {
     private void compile(Structure structure, Slot slot, GeneratedMaterial graph) {
         boolean scene = pass == Pass.SCENE;
         try {
-            slot.program = ShaderLibrary.load("mesh.vert", scene ? sceneFragment : CUTOUT_FRAGMENT, graph.source());
+            slot.program = scene ? ShaderLibrary.loadSceneShader(graph.source())
+                    : ShaderLibrary.load("mesh.vert", CUTOUT_FRAGMENT, graph.source());
             slot.program.use();
             for (int i = 0; i < graph.images().size(); i++) {
                 slot.program.setInt("uImage" + i, GeneratedMaterial.textureUnit(i));

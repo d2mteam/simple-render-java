@@ -34,6 +34,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
 
 /**
  * Edit Mode: changes the shape of one mesh object by its vertices, edges and faces, like Tab in Blender. A curve or
@@ -49,6 +50,7 @@ final class MeshEditor {
 
     private final Document document;
     private final StatusBar status;
+    private final BooleanSupplier seesThrough;
     /** The shapes that edited meshes have or had, and what was selected of them. */
     private final Map<MeshData, Edited<?>> versions = new WeakHashMap<>();
     private final List<Runnable> listeners = new ArrayList<>();
@@ -58,9 +60,11 @@ final class MeshEditor {
     private PolygonMesh mesh; // the parts of the shape that can be selected, see Shape.cage
     private MeshSelection selection = MeshSelection.none(Kind.VERTEX);
 
-    MeshEditor(Document document, StatusBar status) {
+    /** @param seesThrough whether surfaces hide nothing in the picture, see {@link PartTools.View} */
+    MeshEditor(Document document, StatusBar status, BooleanSupplier seesThrough) {
         this.document = document;
         this.status = status;
+        this.seesThrough = seesThrough;
         document.addListener(this::documentChanged);
     }
 
@@ -213,7 +217,7 @@ final class MeshEditor {
 
     /** A click: selects what is under the mouse, or nothing. {@code add} keeps the rest and works as a switch. */
     void click(ViewMapping view, double x, double y, boolean add) {
-        OptionalInt hit = picker(view).at(selection.kind(), x, y);
+        OptionalInt hit = picker(view, selection.kind()).at(selection.kind(), x, y);
         if (hit.isPresent()) {
             Set<Integer> element = Set.of(hit.getAsInt());
             boolean selected = selection.elements().containsAll(element);
@@ -226,7 +230,7 @@ final class MeshEditor {
 
     /** Selects what can be seen in a rectangle, and can add it to the selection or take it away. */
     void box(ViewMapping view, double left, double top, double right, double bottom, boolean add, boolean remove) {
-        Set<Integer> elements = picker(view).in(selection.kind(), left, top, right, bottom);
+        Set<Integer> elements = picker(view, selection.kind()).in(selection.kind(), left, top, right, bottom);
         select(remove ? selection.without(elements)
                 : add ? selection.with(elements) : new MeshSelection(selection.kind(), elements));
     }
@@ -236,7 +240,7 @@ final class MeshEditor {
      * {@code add} keeps the rest.
      */
     void selectLoop(ViewMapping view, double x, double y, boolean add) {
-        OptionalInt edge = picker(view).at(Kind.EDGE, x, y);
+        OptionalInt edge = picker(view, Kind.EDGE).at(Kind.EDGE, x, y);
         if (edge.isEmpty()) {
             click(view, x, y, add);
             return;
@@ -254,10 +258,10 @@ final class MeshEditor {
             return;
         }
         Set<Integer> start = new HashSet<>();
-        picker(view).at(Kind.FACE, x, y)
+        picker(view, Kind.FACE).at(Kind.FACE, x, y)
                 .ifPresent(face -> start.add(mesh.faces().get(face).vertices()[0]));
         if (start.isEmpty()) {
-            picker(view).at(Kind.VERTEX, x, y).ifPresent(start::add);
+            picker(view, Kind.VERTEX).at(Kind.VERTEX, x, y).ifPresent(start::add);
         }
         if (start.isEmpty()) {
             status.show("Point at a part of the mesh to select all that is linked with it");
@@ -267,8 +271,10 @@ final class MeshEditor {
         select(selection.with(new MeshSelection(Kind.VERTEX, vertices).to(selection.kind(), mesh).elements()));
     }
 
-    private ElementPicker picker(ViewMapping view) {
-        return new ElementPicker(view, document.scene().shownObjects(), placed, mesh, isSpline(),
+    /** @param kind what to look for: a click on a face always means the one in front */
+    private ElementPicker picker(ViewMapping view, Kind kind) {
+        boolean seeThrough = isSpline() || kind != Kind.FACE && seesThrough.getAsBoolean();
+        return new ElementPicker(view, document.scene().shownObjects(), placed, mesh, seeThrough,
                 shape instanceof ModifiedMesh modified ? modified.reflections() : List.of());
     }
 
@@ -453,7 +459,7 @@ final class MeshEditor {
         if (lacksTool()) {
             return Optional.empty();
         }
-        OptionalInt edge = view == null ? OptionalInt.empty() : picker(view).at(Kind.EDGE, x, y);
+        OptionalInt edge = view == null ? OptionalInt.empty() : picker(view, Kind.EDGE).at(Kind.EDGE, x, y);
         Set<Integer> selected = selection.edges(mesh);
         if (edge.isEmpty() && selected.size() == 1) {
             edge = OptionalInt.of(selected.iterator().next());

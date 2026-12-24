@@ -11,6 +11,7 @@ import com.simplerender.scene.Scene;
 import com.simplerender.scene.SceneObject;
 import com.simplerender.scene.SceneTree;
 import com.simplerender.scene.ViewMapping;
+import com.simplerender.scene.ViewMode;
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.widget.StatusBar;
 import java.nio.ByteBuffer;
@@ -18,6 +19,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.beans.property.ReadOnlyObjectWrapper;
@@ -48,7 +50,7 @@ public final class Viewport {
     private static final double BOX_START = 5.0; // pixels the mouse has to be dragged to select with a rectangle
     private static final String HINTS_IDLE = "Click: select (Shift adds)   Right button + W A S D Q E: fly   "
             + "Middle button: orbit (Shift: pan)   G move   R rotate   S scale   Shift+D duplicate   "
-            + "X delete   F frame   Tab: edit";
+            + "X delete   F frame   Z view mode   Tab: edit";
     private static final String HINTS_FLYING = "W A S D: fly   E: up   Q: down   Release the right button to stop";
     private static final String HINTS_TRANSFORM = "Move the mouse   X Y Z: limit to an axis   Type a number for an "
             + "exact value   Click or Enter: accept   Right click or Esc: cancel";
@@ -69,6 +71,7 @@ public final class Viewport {
     private final MeshTools meshTools;
     private final BoneTools boneTools;
     private final ReadOnlyObjectWrapper<EditorMode> mode = new ReadOnlyObjectWrapper<>(EditorMode.OBJECT);
+    private final ViewBar viewBar;
     private final Overlay overlay;
     private final StackPane root = new StackPane();
     private CameraSnapshot camera; // of the picture on screen
@@ -81,16 +84,21 @@ public final class Viewport {
     private double mouseX;
     private double mouseY;
 
-    public Viewport(Document document, StatusBar status) {
+    /**
+     * @param viewMode   how the scene is drawn at first
+     * @param onViewMode runs when the user chooses another way
+     */
+    public Viewport(Document document, StatusBar status, ViewMode viewMode, Consumer<ViewMode> onViewMode) {
         this.document = document;
         this.scene = document.scene();
         this.status = status;
         meshTools = new MeshTools(document, status, view, this::partsChanged);
         boneTools = new BoneTools(document, status, view, this::partsChanged);
+        viewBar = new ViewBar(viewMode, onViewMode, this::focusView);
         overlay = new Overlay(boneTools);
         root.getChildren().addAll(frames.node(), overlay.node());
-        for (Region bar : List.of(meshTools.bar(), boneTools.bar())) {
-            StackPane.setAlignment(bar, Pos.TOP_LEFT);
+        for (Region bar : List.of(meshTools.bar(), boneTools.bar(), viewBar.node())) {
+            StackPane.setAlignment(bar, bar == viewBar.node() ? Pos.TOP_RIGHT : Pos.TOP_LEFT);
             StackPane.setMargin(bar, new Insets(8));
             root.getChildren().add(bar);
         }
@@ -273,13 +281,20 @@ public final class Viewport {
         }
     }
 
-    /** Tab and Ctrl+Tab. Returns whether it was one of them. */
+    /** Tab, Ctrl+Tab, and Z for the view mode. Returns whether it was one of them. */
     public boolean modeKey(KeyEvent event) {
-        boolean isTab = event.getCode() == KeyCode.TAB && !event.isShiftDown() && !event.isAltDown();
-        if (isTab) {
-            toggleMode(event.isShortcutDown() ? EditorMode.POSE : EditorMode.EDIT);
+        if (event.isShiftDown() || event.isAltDown()) {
+            return false;
         }
-        return isTab;
+        if (event.getCode() == KeyCode.TAB) {
+            toggleMode(event.isShortcutDown() ? EditorMode.POSE : EditorMode.EDIT);
+        } else if (event.getCode() == KeyCode.Z && !event.isShortcutDown()) {
+            Point2D mouse = root.localToScreen(mouseX, mouseY);
+            viewBar.askForMode(root, mouse.getX(), mouse.getY());
+        } else {
+            return false;
+        }
+        return true;
     }
 
     /** Keys while parts of an object are changed. Returns whether the key was used. */
@@ -330,6 +345,11 @@ public final class Viewport {
         @Override
         public boolean canStart() {
             return transformation == null && camera != null && !navigation.isLooking() && boxStart == null;
+        }
+
+        @Override
+        public boolean seesThrough() {
+            return viewBar.mode() == ViewMode.WIREFRAME;
         }
 
         @Override
@@ -393,8 +413,9 @@ public final class Viewport {
     }
 
     private void setBarsClickable(boolean clickable) {
-        meshTools.bar().setMouseTransparent(!clickable);
-        boneTools.bar().setMouseTransparent(!clickable);
+        for (Region bar : List.of(meshTools.bar(), boneTools.bar(), viewBar.node())) {
+            bar.setMouseTransparent(!clickable);
+        }
     }
 
     /** A touchpad turns the wheel in small parts of a notch, which add up. */

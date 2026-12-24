@@ -59,16 +59,6 @@ class LightingTest {
         }
     }
 
-    @Test
-    void debugShaderStillDrawsNormals() {
-        Scene scene = spheresOnFloor(Environment.DEFAULT);
-        try (TestRenderer renderer = new TestRenderer(640, 360, "debug_mesh")) {
-            BufferedImage image = renderer.render(scene.snapshot(), "lighting_normals");
-            int floor = image.getRGB(320, 330);
-            assertTrue((floor >> 8 & 255) > (floor >> 16 & 255) + 15, "the floor's normal points up: green");
-        }
-    }
-
     /** Without grain and vignette, which would hide what the lighting does. */
     private static TestRenderer plainRenderer() {
         TestRenderer renderer = new TestRenderer(1280, 720);

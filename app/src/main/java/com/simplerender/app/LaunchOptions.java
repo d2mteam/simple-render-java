@@ -1,6 +1,7 @@
 package com.simplerender.app;
 
 import com.simplerender.engine.EngineConfig;
+import com.simplerender.scene.ViewMode;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -37,9 +38,9 @@ record LaunchOptions(EngineConfig engineConfig, Path modelPath, Path projectPath
         }
 
         EngineConfig config = EngineConfig.defaults();
-        String shader = values.remove("--shader");
-        if (isSet(shader)) {
-            config = config.withShaderName(shader);
+        String view = values.remove("--view");
+        if (isSet(view)) {
+            config = config.withViewMode(viewMode(view.trim()));
         }
         String maxFrames = values.remove("--max-frames");
         if (isSet(maxFrames)) {
@@ -69,6 +70,16 @@ record LaunchOptions(EngineConfig engineConfig, Path modelPath, Path projectPath
         return new LaunchOptions(config, isSet(model) ? Path.of(model) : null,
                 isSet(project) ? Path.of(project) : null, isSet(clip) ? clip : null,
                 isSet(time) ? Double.parseDouble(time.trim()) : 0);
+    }
+
+    private static ViewMode viewMode(String name) {
+        for (ViewMode mode : ViewMode.values()) {
+            if (mode.name().equalsIgnoreCase(name)) {
+                return mode;
+            }
+        }
+        logger.warn("Unknown view mode '{}', using '{}'", name, ViewMode.RENDERED);
+        return ViewMode.RENDERED;
     }
 
     private static boolean isSet(String value) {

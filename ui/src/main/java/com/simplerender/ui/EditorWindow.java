@@ -5,6 +5,7 @@ import com.simplerender.engine.EngineHost;
 import com.simplerender.scene.CameraSnapshot;
 import com.simplerender.scene.InputState;
 import com.simplerender.scene.PostProcessSettings;
+import com.simplerender.scene.ViewMode;
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.nodes.NodeEditor;
 import com.simplerender.ui.panel.ObjectActions;
@@ -56,7 +57,6 @@ public final class EditorWindow {
     private final PropertiesPanel properties;
     private final NodeEditor nodeEditor;
     private final BooleanProperty showNodes = new SimpleBooleanProperty(false);
-    private final String initialShader;
     private final Timeline timeline;
     private PostProcessSettings sentPostProcess;
     private CompletableFuture<Void> loaded = CompletableFuture.completedFuture(null); // the files at the start
@@ -64,11 +64,11 @@ public final class EditorWindow {
     private double startTime;
     private boolean startPlaying;
 
-    public EditorWindow(Engine engine, String initialShader) {
+    /** @param viewMode how the engine draws the scene at first */
+    public EditorWindow(Engine engine, ViewMode viewMode) {
         this.engine = engine;
-        this.initialShader = initialShader;
         document = new Document(engine.scene());
-        viewport = new Viewport(document, status);
+        viewport = new Viewport(document, status, viewMode, engine::requestViewMode);
         opener = new ModelOpener(document, viewport, status, background);
         nodeEditor = new NodeEditor(document, background, status);
         projects = new ProjectFiles(document, viewport, status, background);
@@ -99,8 +99,7 @@ public final class EditorWindow {
 
     /** Shows the window and starts the engine. The files that are not {@code null} are loaded first. */
     public void show(Stage stage, Path projectPath, Path modelPath) {
-        Toolbar toolbar = new Toolbar(engine, document, viewport, initialShader, projects.menu(), addMenu.node(),
-                showNodes,
+        Toolbar toolbar = new Toolbar(document, viewport, projects.menu(), addMenu.node(), showNodes,
                 () -> opener.choose(stage), shortcuts::undo, shortcuts::redo,
                 () -> exportModel.run(stage),
                 () -> exportPng.run(stage, (int) viewport.node().getWidth(), (int) viewport.node().getHeight()));

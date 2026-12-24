@@ -7,6 +7,7 @@ import com.simplerender.render.gl.RenderTarget;
 import com.simplerender.render.gl.RenderTargetPool;
 import com.simplerender.render.gl.ShaderProgram;
 import com.simplerender.scene.CameraSnapshot;
+import com.simplerender.scene.Environment;
 import com.simplerender.scene.SceneSnapshot;
 import com.simplerender.scene.SceneSnapshot.MeshItem;
 import java.util.ArrayList;
@@ -16,8 +17,6 @@ import java.util.List;
 import java.util.function.Consumer;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Draws the environment and every visible mesh with lighting into an HDR colour + depth target, in two
@@ -27,8 +26,6 @@ import org.slf4j.LoggerFactory;
  * through a surface, {@code transmission.glsl}.
  */
 final class ScenePass implements AutoCloseable {
-    private static final Logger logger = LoggerFactory.getLogger(ScenePass.class);
-
     private static final int NO_CULLING = 0;
     /** So many of the nearest transmissive objects see each other; those farther away share one copy. */
     private static final int MAX_PICTURE_COPIES = 8;
@@ -38,76 +35,49 @@ final class ScenePass implements AutoCloseable {
     private final NodeMaterials nodeMaterials;
     private final FrustumCuller culler = new FrustumCuller();
     private final ShadowMaps shadows;
-    private final EnvironmentPass environment = new EnvironmentPass();
+    private final EnvironmentPass sceneEnvironment = new EnvironmentPass();
+    private EnvironmentPass studio; // for the StudioLight, when it is first needed: the maps of the scene stay ready
     private final Refraction refraction;
     private final List<MeshItem> seeThrough = new ArrayList<>(); // of the frame, for renderSeeThrough
+    private final ShaderProgram shader = ShaderLibrary.loadSceneShader();
+    /** The same for materials that {@link MaterialBinder#isSimple}, but faster. */
+    private final ShaderProgram simpleShader = ShaderLibrary.loadSimpleSceneShader();
     private ShaderProgram glassShader; // for transmissive materials, compiled when there is one
-    private ShaderProgram shader;
-    private ShaderProgram simpleShader; // the same for materials that MaterialBinder.isSimple, but faster
-    private String shaderName;
 
-    ScenePass(GpuResourceCache resources, String shaderName, RenderTargetPool pool) {
+    ScenePass(GpuResourceCache resources, RenderTargetPool pool) {
         this.resources = resources;
         this.refraction = new Refraction(resources, pool);
         this.materials = new MaterialBinder(resources);
-        this.nodeMaterials = new NodeMaterials(resources);
-        this.shadows = new ShadowMaps(resources, materials, nodeMaterials);
-        setShader(shaderName);
-    }
-
-    /**
-     * Switches to another scene shader; does nothing if it is already active. If the new
-     * shader does not compile, the current one stays in use (the very first one must compile).
-     */
-    void setShader(String name) {
-        String resolved = ShaderLibrary.resolveSceneShader(name);
-        if (resolved.equals(shaderName)) {
-            return;
-        }
-        ShaderProgram next;
-        ShaderProgram nextSimple;
-        try {
-            next = ShaderLibrary.loadSceneShader(resolved);
-            nextSimple = ShaderLibrary.loadSimpleSceneShader(resolved);
-        } catch (RuntimeException e) {
-            if (shader == null) {
-                throw e;
-            }
-            logger.error("Could not switch to shader '{}', keeping '{}'", resolved, shaderName, e);
-            return;
-        }
-        if (shader != null) {
-            shader.close();
-            simpleShader.close();
-        }
-        closeGlassShader();
-        shader = next;
-        simpleShader = nextSimple;
-        shaderName = resolved;
-        for (ShaderProgram program : List.of(shader, simpleShader)) {
-            assignTextureUnits(program);
-        }
-        nodeMaterials.setSceneShader(resolved + ".frag", program -> {
+        this.nodeMaterials = new NodeMaterials(resources, program -> {
             ShadowMaps.assignTextureUnits(program);
             EnvironmentPass.assignTextureUnits(program);
             Refraction.assignTextureUnits(program);
         });
+        this.shadows = new ShadowMaps(resources, materials, nodeMaterials);
+        assignTextureUnits(shader);
+        assignTextureUnits(simpleShader);
     }
 
-    /** Clears the target and draws the background and the opaque objects. */
-    void render(SceneSnapshot scene, RenderTarget target) {
+    /**
+     * Clears the target and draws the background and the opaque objects.
+     *
+     * @param background  is only seen; the light comes from the environment of the scene
+     * @param showNormals draws which way the surfaces face instead of their light, and all of them as opaque
+     */
+    void render(SceneSnapshot scene, Environment background, boolean showNormals, RenderTarget target) {
         CameraSnapshot camera = scene.camera();
         float[] viewProjection = viewProjection(camera, target);
 
         // These two draw into maps of their own first; then the scene is drawn.
         shadows.render(scene, target.aspectRatio());
+        EnvironmentPass environment = environment(scene);
         environment.update(scene.environment());
 
         target.bind();
         GL11.glEnable(GL11.GL_DEPTH_TEST);
         GL11.glDepthMask(true); // must be on for glClear to clear depth
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
-        environment.drawBackground(scene.environment(), camera, target.aspectRatio());
+        environment.drawBackground(background, camera, target.aspectRatio());
 
         // Opaque (and alpha-masked) objects now, in scene order; what one can look through is kept for later.
         culler.update(viewProjection);
@@ -116,10 +86,10 @@ final class ScenePass implements AutoCloseable {
         for (MeshItem item : scene.meshes()) {
             if (culler.isVisible(item.mesh(), item.modelMatrix())) {
                 boolean blended = item.material().alphaMode() == MaterialData.AlphaMode.BLEND;
-                (blended || refracts(item.material()) ? seeThrough : opaque).add(item);
+                (!showNormals && (blended || refracts(item.material())) ? seeThrough : opaque).add(item);
             }
         }
-        beginMeshes(scene, viewProjection);
+        beginMeshes(scene, showNormals, viewProjection);
         opaque.forEach(item -> draw(item, item.material().doubleSided() ? NO_CULLING : GL11.GL_BACK));
         endMeshes();
     }
@@ -138,14 +108,14 @@ final class ScenePass implements AutoCloseable {
         seeThrough.sort(Comparator.comparingDouble((MeshItem item) -> distance(eye, item)).reversed());
         int glasses = (int) seeThrough.stream().filter(item -> refracts(item.material())).count();
         if (glasses > 0 && glassShader == null) {
-            glassShader = ShaderLibrary.loadGlassSceneShader(shaderName);
+            glassShader = ShaderLibrary.loadGlassSceneShader();
             assignTextureUnits(glassShader);
             Refraction.assignTextureUnits(glassShader);
         }
 
         target.bind();
         GL11.glEnable(GL11.GL_DEPTH_TEST);
-        beginMeshes(scene, viewProjection);
+        beginMeshes(scene, false, viewProjection);
         // The shader multiplies colour by opacity itself, so that glass keeps its full highlights.
         GL11.glEnable(GL11.GL_BLEND);
         GL11.glBlendFunc(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
@@ -189,23 +159,33 @@ final class ScenePass implements AutoCloseable {
         return Matrix4f.multiply(camera.projectionMatrix(target.aspectRatio()), camera.viewMatrix());
     }
 
-    /** Whether the object is drawn with what is behind it bent through it; the debug view does not. */
-    private boolean refracts(MaterialData material) {
-        return ShaderLibrary.DEFAULT_SCENE_SHADER.equals(shaderName)
-                && (material.nodes() == null ? MaterialBinder.isTransmissive(material)
-                        : nodeMaterials.isTransmissive(material));
+    private EnvironmentPass environment(SceneSnapshot scene) {
+        if (!StudioLight.isOn(scene)) {
+            return sceneEnvironment;
+        }
+        if (studio == null) {
+            studio = new EnvironmentPass();
+        }
+        return studio;
     }
 
-    private void beginMeshes(SceneSnapshot scene, float[] viewProjection) {
+    /** Whether the object is drawn with what is behind it bent through it. */
+    private boolean refracts(MaterialData material) {
+        return material.nodes() == null ? MaterialBinder.isTransmissive(material)
+                : nodeMaterials.isTransmissive(material);
+    }
+
+    private void beginMeshes(SceneSnapshot scene, boolean showNormals, float[] viewProjection) {
         CameraSnapshot camera = scene.camera();
         // Every program that draws in this pass, the plain ones and those of node materials, needs these.
         Consumer<ShaderProgram> frameUniforms = program -> {
             program.setMat4("uViewProjection", viewProjection);
             program.setVec3("uCameraPosition", camera.position());
             program.setVec3("uNodeCameraPosition", camera.position());
+            program.setInt("uShowNormals", showNormals ? 1 : 0);
             LightUniforms.set(program, scene.lights(), shadows);
             shadows.bind(program, camera);
-            environment.bind(program, scene.environment());
+            environment(scene).bind(program, scene.environment());
         };
         for (ShaderProgram program : Arrays.asList(shader, simpleShader, glassShader)) {
             if (program != null) {
@@ -285,21 +265,19 @@ final class ScenePass implements AutoCloseable {
         EnvironmentPass.assignTextureUnits(program);
     }
 
-    private void closeGlassShader() {
-        if (glassShader != null) {
-            glassShader.close();
-            glassShader = null;
-        }
-    }
-
     @Override
     public void close() {
         shader.close();
         simpleShader.close();
-        closeGlassShader();
+        if (glassShader != null) {
+            glassShader.close();
+        }
         refraction.close();
         nodeMaterials.close();
         shadows.close();
-        environment.close();
+        sceneEnvironment.close();
+        if (studio != null) {
+            studio.close();
+        }
     }
 }
