@@ -145,6 +145,15 @@ public final class Scene {
         return camera.snapshot();
     }
 
+    /** See {@link Camera#pose}. */
+    public synchronized CameraPose cameraPose() {
+        return camera.pose();
+    }
+
+    public synchronized void setCameraPose(CameraPose pose) {
+        camera.setPose(pose);
+    }
+
     /** See {@link Camera#lookAt}. */
     public synchronized void lookAt(Vector3f position, Vector3f target) {
         camera.lookAt(position, target);

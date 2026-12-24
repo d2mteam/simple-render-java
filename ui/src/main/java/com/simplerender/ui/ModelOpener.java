@@ -41,8 +41,17 @@ final class ModelOpener {
         }
     }
 
+    /** Like {@link #open}, for the model given on the command line, which is not an unsaved change. */
+    CompletableFuture<Void> openAtStart(Path path) {
+        return open(path, true);
+    }
+
     /** Returns a future that completes on the JavaFX thread once the objects are in the scene, or loading failed. */
     CompletableFuture<Void> open(Path path) {
+        return open(path, false);
+    }
+
+    private CompletableFuture<Void> open(Path path, boolean atStart) {
         String name = path.getFileName().toString();
         status.show("Loading " + name + "…");
         CompletableFuture<Void> done = new CompletableFuture<>();
@@ -53,7 +62,11 @@ final class ModelOpener {
                             Throwable cause = error instanceof CompletionException ? error.getCause() : error;
                             status.showError("Could not open " + name, cause);
                         } else {
+                            boolean unchanged = !document.isModified();
                             add(objects, name);
+                            if (atStart && unchanged) {
+                                document.markSaved(document.state());
+                            }
                         }
                     } finally {
                         done.complete(null);

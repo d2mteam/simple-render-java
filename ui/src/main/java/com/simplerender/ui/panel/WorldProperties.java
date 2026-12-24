@@ -8,6 +8,8 @@ import com.simplerender.ui.widget.StatusBar;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.Executor;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
@@ -24,7 +26,8 @@ final class WorldProperties {
     private final ScrollPane node;
     private final LatestRunner runner;
     private final StatusBar status;
-    private String hdriName = "";
+    /** The file names of the pictures chosen since the program started; a project file keeps none. */
+    private final Map<HdrImage, String> hdriNames = new WeakHashMap<>();
 
     WorldProperties(Document document, Executor executor, StatusBar status) {
         this.status = status;
@@ -57,9 +60,16 @@ final class WorldProperties {
         Button choose = new Button("Choose .hdr file…");
         choose.setOnAction(event -> chooseFile(choose));
         HBox.setHgrow(file, Priority.ALWAYS);
-        world.add("HDRI", new HBox(6, file, choose), e -> file.setText(e.hdri() == null ? "none" : hdriName))
+        world.add("HDRI", new HBox(6, file, choose), e -> file.setText(describe(e.hdri())))
                 .showIf(e -> e.kind() == Environment.Kind.HDRI);
         form.refresh();
+    }
+
+    private String describe(HdrImage image) {
+        if (image == null) {
+            return "none";
+        }
+        return hdriNames.getOrDefault(image, image.width() + " x " + image.height());
     }
 
     Node node() {
@@ -81,10 +91,10 @@ final class WorldProperties {
         Path path = chosen.toPath();
         status.show("Loading " + path.getFileName() + "…");
         runner.submit(() -> HdrImage.load(path), image -> {
-            hdriName = path.getFileName().toString();
+            hdriNames.put(image, path.getFileName().toString());
             form.set(form.value().with(d -> d.hdri = image));
             form.done("HDRI");
-            status.show("Loaded " + hdriName);
+            status.show("Loaded " + path.getFileName());
         });
     }
 }

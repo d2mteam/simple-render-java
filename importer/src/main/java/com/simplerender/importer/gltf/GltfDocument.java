@@ -57,13 +57,15 @@ final class GltfDocument {
         return new GltfDocument(root, readBuffers(root, path.toAbsolutePath().getParent(), null), path);
     }
 
-    private static GltfDocument loadGlb(byte[] bytes, Path file) throws IOException {
+    static GltfDocument loadGlb(byte[] bytes, Path file) throws IOException {
         ByteBuffer data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         if (data.getInt() != GLB_MAGIC) {
             throw new IllegalArgumentException("Not a GLB file (bad header)");
         }
         data.getInt(); // version
-        data.getInt(); // total length
+        if (data.getInt() > bytes.length) {
+            throw new IllegalArgumentException("The GLB file is cut off");
+        }
         int jsonLength = data.getInt();
         if (data.getInt() != CHUNK_JSON) {
             throw new IllegalArgumentException("GLB file has no JSON chunk");

@@ -11,9 +11,10 @@ import org.slf4j.LoggerFactory;
 /**
  * Command-line options, see {@link Main}.
  *
- * @param modelPath model to load at start-up, or {@code null}
+ * @param modelPath   model to load at start-up, or {@code null}
+ * @param projectPath project to open at start-up, or {@code null}
  */
-record LaunchOptions(EngineConfig engineConfig, Path modelPath) {
+record LaunchOptions(EngineConfig engineConfig, Path modelPath, Path projectPath) {
     private static final int DEFAULT_EXPORT_FRAMES = 120;
     private static final Logger logger = LoggerFactory.getLogger(LaunchOptions.class);
 
@@ -51,8 +52,10 @@ record LaunchOptions(EngineConfig engineConfig, Path modelPath) {
             }
         }
         String model = values.remove("--model");
+        String project = values.remove("--project");
         values.keySet().forEach(unknown -> logger.warn("Unknown option '{}'", unknown));
-        return new LaunchOptions(config, isSet(model) ? Path.of(model) : null);
+        return new LaunchOptions(config, isSet(model) ? Path.of(model) : null,
+                isSet(project) ? Path.of(project) : null);
     }
 
     private static boolean isSet(String value) {

@@ -158,7 +158,7 @@ public final class GltfModelImporter implements ModelImporter {
     // ---- Mesh primitives --------------------------------------------------------------------
 
     /** Reads one primitive's vertex data, or returns {@code null} if it cannot be used. */
-    private MeshData readPrimitive(GltfDocument document, JsonObject primitive, JsonObject mesh) {
+    MeshData readPrimitive(GltfDocument document, JsonObject primitive, JsonObject mesh) {
         JsonObject attributes = primitive.getAsJsonObject("attributes");
         boolean draco = primitive.has("extensions") && primitive.getAsJsonObject("extensions").has(DRACO);
 

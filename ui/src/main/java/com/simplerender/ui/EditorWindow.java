@@ -13,6 +13,7 @@ import com.simplerender.ui.viewport.Viewport;
 import com.simplerender.ui.widget.StatusBar;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javafx.application.Platform;
@@ -39,6 +40,7 @@ public final class EditorWindow {
     private final StatusBar status = new StatusBar();
     private final Viewport viewport;
     private final ModelOpener opener;
+    private final ProjectFiles projects;
     private final ExecutorService background = Executors.newCachedThreadPool(runnable -> {
         Thread thread = new Thread(runnable, "editor-background");
         thread.setDaemon(true);
@@ -62,7 +64,8 @@ public final class EditorWindow {
         viewport = new Viewport(document, status);
         opener = new ModelOpener(document, viewport, status, background);
         nodeEditor = new NodeEditor(document, background, status);
-        shortcuts = new Shortcuts(document, viewport, status, nodeEditor);
+        projects = new ProjectFiles(document, viewport, status, background);
+        shortcuts = new Shortcuts(document, viewport, status, nodeEditor, projects);
         addMenu = new AddMenu(document);
         exportModel = new ExportModel(document, status, background);
         exportPng = new ExportPng(engine, status, background);
@@ -71,9 +74,10 @@ public final class EditorWindow {
         resizeEngineWith(viewport.node());
     }
 
-    /** Shows the window and starts the engine. {@code modelPath} is loaded first unless it is {@code null}. */
-    public void show(Stage stage, Path modelPath) {
-        Toolbar toolbar = new Toolbar(engine, document, viewport, initialShader, addMenu.node(), showNodes,
+    /** Shows the window and starts the engine. The files that are not {@code null} are loaded first. */
+    public void show(Stage stage, Path projectPath, Path modelPath) {
+        Toolbar toolbar = new Toolbar(engine, document, viewport, initialShader, projects.menu(), addMenu.node(),
+                showNodes,
                 () -> opener.choose(stage), shortcuts::undo, shortcuts::redo,
                 () -> exportModel.run(stage),
                 () -> exportPng.run(stage, (int) viewport.node().getWidth(), (int) viewport.node().getHeight()));
@@ -110,17 +114,20 @@ public final class EditorWindow {
                 viewport.releaseAll();
             }
         });
-        stage.setTitle("Simple Render");
+        projects.attach(stage);
         stage.setScene(scene);
         stage.show();
 
         engine.requestPostProcessSettings(document.postProcess());
         sentPostProcess = document.postProcess();
         document.addListener(this::sendPostProcessSettings);
-        if (modelPath != null) {
-            engine.countFramesAfter(opener.open(modelPath));
-        } else {
+        if (projectPath == null && modelPath == null) {
             status.show("Ready. Add something from the Add menu, or open a model.");
+        } else {
+            CompletableFuture<Void> loaded = projectPath == null ? CompletableFuture.completedFuture(null)
+                    : projects.open(projectPath);
+            engine.countFramesAfter(modelPath == null ? loaded
+                    : loaded.thenCompose(nothing -> opener.openAtStart(modelPath)));
         }
         engine.start(new EngineHost() {
             @Override
@@ -144,6 +151,7 @@ public final class EditorWindow {
 
     /** Stops background work. The caller stops the engine. */
     public void close() {
+        projects.finishWriting();
         background.shutdownNow();
     }
 

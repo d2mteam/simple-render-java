@@ -111,7 +111,7 @@ final class GltfWriter {
     }
 
     /** @param target what the GPU uses it for, or 0 */
-    private int addBytes(byte[] bytes, int target) {
+    int addBytes(byte[] bytes, int target) {
         while (binary.size() % 4 != 0) {
             binary.write(0);
         }
@@ -180,16 +180,21 @@ final class GltfWriter {
             root.add("extensionsUsed", used);
         }
         byte[] data = padded(binary.toByteArray(), (byte) 0);
-        JsonObject buffer = new JsonObject();
-        buffer.addProperty("byteLength", data.length);
-        add("buffers", buffer);
+        if (data.length > 0) { // glTF does not allow an empty buffer
+            JsonObject buffer = new JsonObject();
+            buffer.addProperty("byteLength", data.length);
+            add("buffers", buffer);
+        }
         byte[] json = padded(root.toString().getBytes(StandardCharsets.UTF_8), (byte) ' ');
 
-        ByteBuffer glb = ByteBuffer.allocate(Math.addExact(Math.addExact(28, json.length), data.length))
+        int headers = data.length > 0 ? 28 : 20;
+        ByteBuffer glb = ByteBuffer.allocate(Math.addExact(Math.addExact(headers, json.length), data.length))
                 .order(ByteOrder.LITTLE_ENDIAN);
         glb.putInt(GltfDocument.GLB_MAGIC).putInt(2).putInt(glb.capacity());
         glb.putInt(json.length).putInt(GltfDocument.CHUNK_JSON).put(json);
-        glb.putInt(data.length).putInt(GltfDocument.CHUNK_BIN).put(data);
+        if (data.length > 0) {
+            glb.putInt(data.length).putInt(GltfDocument.CHUNK_BIN).put(data);
+        }
 
         Path target = file.toAbsolutePath();
         Path unfinished = target.resolveSibling(target.getFileName() + ".part");

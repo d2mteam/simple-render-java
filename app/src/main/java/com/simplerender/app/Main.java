@@ -7,11 +7,12 @@ import javafx.application.Application;
  *
  * <p>Options (both {@code --key value} and {@code --key=value} work):
  * <pre>
- *   --model &lt;file&gt;      model to load at start-up (.obj, .gltf, .glb)
+ *   --project &lt;file.srp&gt; project to open at start-up
+ *   --model &lt;file&gt;      model to load at start-up (.obj, .gltf, .glb); added to the project if both are given
  *   --shader &lt;name&gt;     pbr | debug_mesh
  *   --max-frames &lt;n&gt;   quit after n frames (handy for smoke tests)
- *   --export &lt;file.png&gt; render the start scene (1920 x 1080) after --max-frames frames (120 if not given),
- *                       save it as a PNG and quit
+ *   --export &lt;file.png&gt; render the start scene, or the project, (1920 x 1080) after --max-frames frames
+ *                       (120 if not given), save it as a PNG and quit
  * </pre>
  *
  * <p>This class deliberately does not extend {@link Application}: launching through a

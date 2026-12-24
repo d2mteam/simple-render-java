@@ -15,7 +15,8 @@ import javafx.scene.input.KeyEvent;
  * Keyboard shortcuts of the whole window. They are ignored while a text field has the focus, so
  * typing a name never moves the camera or deletes an object. While the node editor has the focus or the mouse
  * is over it, it gets the keys (X deletes nodes, not objects); only undo and redo stay the window's. In Edit Mode
- * the keys mean parts of the mesh, never whole objects.
+ * the keys mean parts of the mesh, never whole objects. The keys of the File menu work everywhere, except while
+ * flying or transforming.
  */
 final class Shortcuts {
     private static final Set<KeyCode> FLY_KEYS =
@@ -26,7 +27,10 @@ final class Shortcuts {
     private final StatusBar status;
     private final NodeEditor nodeEditor;
 
-    Shortcuts(Document document, Viewport viewport, StatusBar status, NodeEditor nodeEditor) {
+    private final ProjectFiles projects;
+
+    Shortcuts(Document document, Viewport viewport, StatusBar status, NodeEditor nodeEditor, ProjectFiles projects) {
+        this.projects = projects;
         this.document = document;
         this.viewport = viewport;
         this.status = status;
@@ -49,6 +53,13 @@ final class Shortcuts {
 
     private void pressed(Scene scene, KeyEvent event) {
         KeyCode key = event.getCode();
+        if (ProjectFiles.isShortcut(event)) {
+            if (!viewport.isFlying() && !viewport.isTransforming()) {
+                projects.shortcut(event);
+            }
+            event.consume();
+            return;
+        }
         if (scene.getFocusOwner() instanceof TextInputControl) {
             if (key == KeyCode.ENTER || key == KeyCode.ESCAPE) {
                 Platform.runLater(viewport::focusView); // done typing: the view gets the keys back

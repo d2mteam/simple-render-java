@@ -105,6 +105,19 @@ public final class Camera {
         return position;
     }
 
+    /** Everything about the camera that can change. */
+    public CameraPose pose() {
+        return new CameraPose(position, pivot, yawDegrees, pitchDegrees, moveSpeed);
+    }
+
+    public void setPose(CameraPose pose) {
+        position = pose.position();
+        pivot = pose.pivot();
+        yawDegrees = pose.yawDegrees();
+        pitchDegrees = Math.clamp(pose.pitchDegrees(), -MAX_PITCH_DEGREES, MAX_PITCH_DEGREES);
+        moveSpeed = pose.moveSpeed();
+    }
+
     /** Unit vector the camera looks along, computed from yaw and pitch. */
     public Vector3f forward() {
         double yaw = Math.toRadians(yawDegrees);

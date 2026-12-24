@@ -22,7 +22,7 @@ public final class SimpleRenderApp extends Application {
         engine = new Engine(options.engineConfig());
         DefaultScene.setUp(engine.scene(), options.modelPath() == null);
         window = new EditorWindow(engine, options.engineConfig().shaderName());
-        window.show(stage, options.modelPath());
+        window.show(stage, options.projectPath(), options.modelPath());
     }
 
     @Override

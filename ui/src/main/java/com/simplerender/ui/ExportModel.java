@@ -4,8 +4,8 @@ import com.simplerender.importer.gltf.GltfModelExporter;
 import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
 import com.simplerender.ui.edit.Document;
+import com.simplerender.ui.widget.SaveDialog;
 import com.simplerender.ui.widget.StatusBar;
-import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
@@ -42,11 +42,7 @@ final class ExportModel {
         chooser.setInitialFileName(objects.size() == 1
                 ? objects.getFirst().name().replaceAll("[^\\p{L}\\p{N} ._-]", "_") + ".glb" : "scene.glb");
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("glTF model", "*.glb"));
-        File file = chooser.showSaveDialog(owner);
-        if (file != null) {
-            export(objects, file.getName().toLowerCase().endsWith(".glb") ? file.toPath()
-                    : file.toPath().resolveSibling(file.getName() + ".glb"));
-        }
+        SaveDialog.show(chooser, owner, ".glb").ifPresent(file -> export(objects, file));
     }
 
     private static List<SceneObject> meshes(List<SceneObject> objects) {

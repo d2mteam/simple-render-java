@@ -18,16 +18,17 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 
-/** The slim bar at the top: open, add, undo and redo, view mode, Edit Mode, node editor, export. */
+/** The slim bar at the top: file, open, add, undo and redo, view mode, Edit Mode, node editor, export. */
 final class Toolbar {
     private final HBox bar = new HBox(8);
 
     /**
+     * @param fileMenu   the "File" button
      * @param addMenu    the "Add" button; the actions run when the matching button is pressed
      * @param showNodes  whether the node editor is shown; the "Nodes" toggle and other code change it
      */
-    Toolbar(Engine engine, Document document, Viewport viewport, String initialShader, Node addMenu,
-            BooleanProperty showNodes, Runnable open, Runnable undo, Runnable redo, Runnable exportModel,
+    Toolbar(Engine engine, Document document, Viewport viewport, String initialShader, Node fileMenu,
+            Node addMenu, BooleanProperty showNodes, Runnable open, Runnable undo, Runnable redo, Runnable exportModel,
             Runnable exportPng) {
         bar.getStyleClass().add("toolbar");
         Button openButton = button("Open model…", open);
@@ -60,7 +61,8 @@ final class Toolbar {
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        bar.getChildren().addAll(openButton, addMenu, new Separator(Orientation.VERTICAL), undoButton, redoButton,
+        bar.getChildren().addAll(fileMenu, openButton, addMenu,
+                new Separator(Orientation.VERTICAL), undoButton, redoButton,
                 new Separator(Orientation.VERTICAL), new Label("View mode"), viewMode,
                 new Separator(Orientation.VERTICAL), editMode, nodes, spacer, button("Export model…", exportModel),
                 button("Export PNG…", exportPng));

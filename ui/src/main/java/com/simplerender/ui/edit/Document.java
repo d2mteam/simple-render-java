@@ -2,6 +2,7 @@ package com.simplerender.ui.edit;
 
 import com.simplerender.scene.Environment;
 import com.simplerender.scene.PostProcessSettings;
+import com.simplerender.scene.Project;
 import com.simplerender.scene.Scene;
 import com.simplerender.scene.SceneObject;
 import java.util.ArrayDeque;
@@ -46,6 +47,10 @@ public final class Document {
     private PostProcessSettings postBefore;
     private List<Long> selectionBefore; // null when no edit is in progress
 
+    // For telling whether there are unsaved changes, see state().
+    private Object bottomState = new Object(); // what undoing all steps leads back to
+    private Object savedState = bottomState;
+
     public Document(Scene scene) {
         this.scene = scene;
     }
@@ -65,6 +70,50 @@ public final class Document {
 
     public Optional<SceneObject> find(long id) {
         return scene.find(id);
+    }
+
+    // ---- Saving and opening -----------------------------------------------------------------
+
+    /** Everything that a project file keeps. */
+    public Project project() {
+        return new Project(scene.objects(), scene.environment(), scene.cameraPose(), postProcess);
+    }
+
+    /** Stands for how things are after the last step. Undo and redo give earlier values of it again. */
+    public Object state() {
+        return undoSteps.isEmpty() ? bottomState : undoSteps.peek();
+    }
+
+    /** Remembers that the project as it was in {@code state} is in a file, or needs none. */
+    public void markSaved(Object state) {
+        savedState = state;
+        notifyListeners();
+    }
+
+    /** Whether something differs from what was saved last. The camera does not count. */
+    public boolean isModified() {
+        return state() != savedState || postBefore != null
+                || environmentBefore != null && !environmentBefore.equals(scene.environment())
+                || pending.values().stream().anyMatch(Edit.Change::changesSomething);
+    }
+
+    /** Puts another project in the place of this one. There is nothing to undo, select or save afterwards. */
+    public void replaceAll(Project project) {
+        selection.clear();
+        undoSteps.clear();
+        redoSteps.clear();
+        pending.clear();
+        environmentBefore = null;
+        postBefore = null;
+        selectionBefore = null;
+        scene.objects().forEach(object -> scene.remove(object.id()));
+        scene.addAll(project.objects());
+        scene.setEnvironment(project.environment());
+        scene.setCameraPose(project.camera());
+        postProcess = project.postProcess();
+        bottomState = new Object();
+        savedState = bottomState;
+        notifyListeners();
     }
 
     // ---- Selection --------------------------------------------------------------------------
@@ -204,10 +253,14 @@ public final class Document {
     private void forgetOldSteps() {
         int steps = 0;
         long bytes = 0;
+        boolean forgot = false;
         for (Iterator<Edit> newestFirst = undoSteps.iterator(); newestFirst.hasNext(); ) {
-            bytes += newestFirst.next().bytes();
+            Edit step = newestFirst.next();
+            bytes += step.bytes();
             steps++;
             if (steps > MAX_UNDO_STEPS || steps > 1 && bytes > MAX_UNDO_BYTES) {
+                bottomState = forgot ? bottomState : step;
+                forgot = true;
                 newestFirst.remove();
             }
         }

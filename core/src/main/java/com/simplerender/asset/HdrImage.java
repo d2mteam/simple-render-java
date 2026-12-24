@@ -33,8 +33,18 @@ public final class HdrImage {
      */
     public static HdrImage load(Path file) throws IOException {
         try (InputStream in = new BufferedInputStream(Files.newInputStream(file))) {
-            return RadianceHdrReader.read(in);
+            return read(in);
         }
+    }
+
+    /** Like {@link #load}, from the contents of a {@code .hdr} file. */
+    public static HdrImage read(InputStream in) throws IOException {
+        return RadianceHdrReader.read(in);
+    }
+
+    /** The contents of a {@code .hdr} file. The values of an image that was read from one stay exactly the same. */
+    public byte[] toRadiance() {
+        return RadianceHdrWriter.write(this);
     }
 
     public int width() {

@@ -22,12 +22,12 @@ public final class GltfModelExporter {
     /** Files with this generator were placed in the editor, see {@link GltfModelImporter}. */
     static final String GENERATOR = "Simple Render";
 
-    private final GltfWriter file = new GltfWriter(GENERATOR);
-    private final GltfMaterialWriter materials = new GltfMaterialWriter(file);
+    final GltfWriter file = new GltfWriter(GENERATOR);
+    final GltfMaterialWriter materials = new GltfMaterialWriter(file);
     private final Map<MeshData, JsonObject> attributes = new HashMap<>();
     private final Map<MeshData, Integer> indices = new HashMap<>();
 
-    private GltfModelExporter() {
+    GltfModelExporter() {
     }
 
     /** Writes the meshes among {@code objects}. Blocks, so the editor calls it on a background thread. */
@@ -37,7 +37,7 @@ public final class GltfModelExporter {
         for (SceneObject object : objects) {
             // glTF does not allow an empty mesh.
             if (object.content() instanceof ObjectContent.Mesh content && content.mesh().indexBuffer().limit() > 0) {
-                roots.add(exporter.addNode(object, content));
+                roots.add(exporter.addNode(object, content, exporter.addMesh(object.name(), content)));
             }
         }
         if (roots.isEmpty()) {
@@ -50,10 +50,11 @@ public final class GltfModelExporter {
         exporter.file.save(path);
     }
 
-    private int addNode(SceneObject object, ObjectContent.Mesh content) {
+    /** A node that shows the mesh with the number {@code mesh}, see {@link #addMesh}. Returns its number. */
+    int addNode(SceneObject object, ObjectContent.Mesh content, int mesh) {
         JsonObject node = new JsonObject();
         node.addProperty("name", object.name());
-        node.addProperty("mesh", addMesh(object.name(), content));
+        node.addProperty("mesh", mesh);
         Vector3f scale = object.transform().scale();
         boolean uneven = scale.x() != scale.y() || scale.y() != scale.z();
         if (!uneven || Arrays.equals(content.localMatrix(), Matrix4f.identity())) {
@@ -78,7 +79,7 @@ public final class GltfModelExporter {
         return array;
     }
 
-    private int addMesh(String name, ObjectContent.Mesh content) {
+    int addMesh(String name, ObjectContent.Mesh content) {
         MeshData data = content.mesh();
         JsonObject primitive = new JsonObject();
         primitive.add("attributes", attributes.computeIfAbsent(data, this::addAttributes));
