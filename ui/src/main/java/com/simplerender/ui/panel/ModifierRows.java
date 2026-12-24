@@ -19,7 +19,8 @@ final class ModifierRows {
 
     static void addTo(Form<SceneObject> object) {
         Form<SceneObject> rows = object.section("Modifiers", true, value -> value != null
-                && value.content() instanceof ObjectContent.Mesh mesh && !(mesh.mesh().shape() instanceof Spline));
+                && value.content() instanceof ObjectContent.Mesh mesh && mesh.motion() == null
+                && !(mesh.mesh().shape() instanceof Spline));
         Predicate<SceneObject> offered = value -> ModifiedMesh.editedTriangles(meshOf(value))
                 <= ModifiedMesh.MAX_TRIANGLES;
 

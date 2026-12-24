@@ -29,6 +29,13 @@
 .status-bar .label { -fx-text-fill: #c4c7cb; }
 .status-bar .hints { -fx-text-fill: #8a8f96; }
 .status-bar .label.error { -fx-text-fill: #ff7b72; }
+.timeline {
+    -fx-padding: 4 10 4 8;
+    -fx-alignment: center-left;
+    -fx-background-color: #25272a;
+    -fx-border-color: #141516;
+    -fx-border-width: 1 0 0 0;
+}
 
 .frame-view { -fx-background-color: #17181a; }
 

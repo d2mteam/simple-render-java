@@ -24,7 +24,7 @@ final class Refraction implements AutoCloseable {
     private final GpuResourceCache resources;
     private final RenderTargetPool pool;
     private final ShaderProgram backShader = ShaderLibrary.load("mesh.vert", "back_face.frag");
-    private final IdleCache<Object, Boolean> solids = // by mesh
+    private final IdleCache<Object, Boolean> solids = // by mesh, or by what stays the same of an animated one
             new IdleCache<>(null, closed -> { }, closed -> 0, Long.MAX_VALUE);
     private RenderTarget copy;      // borrowed for the frame
     private RenderTarget backFaces; // likewise
@@ -56,7 +56,7 @@ final class Refraction implements AutoCloseable {
      * sheet, such as a window pane or a vase that is open at the top.
      */
     boolean isSolid(MeshData mesh) {
-        return solids.get(mesh, key -> isClosed(mesh));
+        return solids.get(mesh.key() != null ? mesh.key() : mesh, key -> isClosed(mesh));
     }
 
     /**

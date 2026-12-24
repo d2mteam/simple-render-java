@@ -1,5 +1,6 @@
 package com.simplerender.ui.panel;
 
+import com.simplerender.animation.Rig;
 import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
 import com.simplerender.ui.edit.Document;
@@ -30,6 +31,7 @@ final class ObjectProperties {
     private Form<SceneObject> form;
     private long shownId = -1;
     private Class<?> shownKind;
+    private Rig shownRig; // null for an object that is not animated
 
     ObjectProperties(Document document, Executor executor, StatusBar status, Runnable openNodes) {
         this.document = document;
@@ -64,7 +66,7 @@ final class ObjectProperties {
         info.setManaged(!info.getText().isEmpty());
         info.setVisible(info.isManaged());
         SceneObject object = active.get();
-        if (object.id() != shownId || object.content().getClass() != shownKind) {
+        if (object.id() != shownId || object.content().getClass() != shownKind || rig(object) != shownRig) {
             build(object);
         } else {
             form.refresh();
@@ -75,6 +77,7 @@ final class ObjectProperties {
         long id = object.id();
         shownId = id;
         shownKind = object.content().getClass();
+        shownRig = rig(object);
         VBox content = new VBox();
         content.getStyleClass().add("properties");
         form = new Form<>(content, () -> document.find(id).orElse(null), document::change, document::commit);
@@ -93,6 +96,9 @@ final class ObjectProperties {
 
         switch (object.content()) {
             case ObjectContent.Mesh mesh -> {
+                if (mesh.motion() != null) {
+                    AnimationRows.addTo(form, document, mesh.motion());
+                }
                 SplineRows.addTo(form);
                 ModifierRows.addTo(form);
                 MaterialRows.addTo(form, executor, status, openNodes);
@@ -102,5 +108,9 @@ final class ObjectProperties {
         }
         scroll.setContent(content);
         form.refresh();
+    }
+
+    private static Rig rig(SceneObject object) {
+        return object.motion() == null ? null : object.motion().rig();
     }
 }

@@ -13,8 +13,10 @@ import org.slf4j.LoggerFactory;
  *
  * @param modelPath   model to load at start-up, or {@code null}
  * @param projectPath project to open at start-up, or {@code null}
+ * @param clip        name or number of the animation the model plays, or {@code null} for its first one
+ * @param time        seconds on the animation clock at the start
  */
-record LaunchOptions(EngineConfig engineConfig, Path modelPath, Path projectPath) {
+record LaunchOptions(EngineConfig engineConfig, Path modelPath, Path projectPath, String clip, double time) {
     private static final int DEFAULT_EXPORT_FRAMES = 120;
     private static final Logger logger = LoggerFactory.getLogger(LaunchOptions.class);
 
@@ -53,9 +55,12 @@ record LaunchOptions(EngineConfig engineConfig, Path modelPath, Path projectPath
         }
         String model = values.remove("--model");
         String project = values.remove("--project");
+        String clip = values.remove("--clip");
+        String time = values.remove("--time");
         values.keySet().forEach(unknown -> logger.warn("Unknown option '{}'", unknown));
         return new LaunchOptions(config, isSet(model) ? Path.of(model) : null,
-                isSet(project) ? Path.of(project) : null);
+                isSet(project) ? Path.of(project) : null, isSet(clip) ? clip : null,
+                isSet(time) ? Double.parseDouble(time.trim()) : 0);
     }
 
     private static boolean isSet(String value) {

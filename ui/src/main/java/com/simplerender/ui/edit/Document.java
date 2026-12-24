@@ -1,6 +1,8 @@
 package com.simplerender.ui.edit;
 
+import com.simplerender.animation.MeshMotion;
 import com.simplerender.scene.Environment;
+import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.PostProcessSettings;
 import com.simplerender.scene.Project;
 import com.simplerender.scene.Scene;
@@ -9,6 +11,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -162,8 +165,15 @@ public final class Document {
     /** Copies of the selected objects, added and selected. */
     public List<SceneObject> duplicateSelection() {
         List<SceneObject> copies = new ArrayList<>();
+        Map<Long, Long> models = new HashMap<>(); // parts of one animated model stay together
         for (SceneObject original : selection()) {
-            copies.add(original.duplicate(uniqueName(original.name(), copies)));
+            SceneObject copy = original.duplicate(uniqueName(original.name(), copies));
+            if (copy.content() instanceof ObjectContent.Mesh mesh && mesh.motion() != null) {
+                long number = models.computeIfAbsent(mesh.motion().copy(), old -> MeshMotion.newCopy());
+                copy = copy.withContent(new ObjectContent.Mesh(mesh.mesh(), mesh.material(), mesh.localMatrix(),
+                        mesh.motion().withCopy(number)));
+            }
+            copies.add(copy);
         }
         add(copies);
         return copies;

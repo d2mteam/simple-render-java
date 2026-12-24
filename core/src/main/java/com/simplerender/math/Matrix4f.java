@@ -49,6 +49,28 @@ public final class Matrix4f {
         return m;
     }
 
+    /**
+     * {@code translate * rotate * scale}, as glTF stores the place of a node.
+     *
+     * @param t translation
+     * @param q rotation as a unit quaternion (x, y, z, w)
+     * @param s scale
+     */
+    public static float[] fromQuaternion(float[] t, float[] q, float[] s) {
+        float x2 = q[0] + q[0];
+        float y2 = q[1] + q[1];
+        float z2 = q[2] + q[2];
+        float xx = q[0] * x2, xy = q[0] * y2, xz = q[0] * z2;
+        float yy = q[1] * y2, yz = q[1] * z2, zz = q[2] * z2;
+        float wx = q[3] * x2, wy = q[3] * y2, wz = q[3] * z2;
+        return new float[] {
+                (1 - (yy + zz)) * s[0], (xy + wz) * s[0], (xz - wy) * s[0], 0,
+                (xy - wz) * s[1], (1 - (xx + zz)) * s[1], (yz + wx) * s[1], 0,
+                (xz + wy) * s[2], (yz - wx) * s[2], (1 - (xx + yy)) * s[2], 0,
+                t[0], t[1], t[2], 1,
+        };
+    }
+
     public static float[] perspective(float fovRadians, float aspect, float near, float far) {
         float[] m = new float[16];
         float f = 1.0f / (float) Math.tan(fovRadians / 2.0f);

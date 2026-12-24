@@ -1,5 +1,7 @@
 package com.simplerender.importer;
 
+import com.simplerender.animation.Clip;
+import com.simplerender.animation.MeshMotion;
 import com.simplerender.importer.ModelImporter.ImportedModel;
 import com.simplerender.importer.ModelImporter.ImportedPrimitive;
 import com.simplerender.importer.gltf.GltfModelImporter;
@@ -11,6 +13,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.OptionalInt;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,9 +43,11 @@ public final class ModelImporters {
      * unless it was saved in this editor: then it is where it was. Blocks, so the editor calls it on a background
      * thread.
      *
+     * @param clip name or number (from 1) of the animation to play, or {@code null} for the one of the file
+     *
      * @throws ModelImportException if no importer reads the file type, or the importer fails
      */
-    public List<SceneObject> load(Path file) {
+    public List<SceneObject> load(Path file, String clip) {
         String fileName = String.valueOf(file.getFileName());
         ModelImporter importer = importerFor(file, fileName);
         logger.info("Importing {} with {}", file, importer.getClass().getSimpleName());
@@ -52,17 +57,43 @@ public final class ModelImporters {
         for (ImportedPrimitive primitive : primitives) {
             String name = primitive.name() != null ? primitive.name()
                     : primitives.size() == 1 ? fileName : fileName + " #" + objects.size();
-            objects.add(SceneObject.mesh(name, primitive.meshData(), primitive.materialData(), primitive.transform()));
+            objects.add(SceneObject.mesh(name, primitive.meshData(), primitive.materialData(), primitive.transform(),
+                    primitive.motion()));
+        }
+        if (clip != null) {
+            objects.replaceAll(object -> playing(object, clip));
         }
         return model.placed() ? objects : standOnFloor(objects);
+    }
+
+    /** As {@link #load(Path, String)} with the animation of the file. */
+    public List<SceneObject> load(Path file) {
+        return load(file, null);
+    }
+
+    private static SceneObject playing(SceneObject object, String clip) {
+        MeshMotion motion = object.motion();
+        if (motion == null) {
+            return object;
+        }
+        OptionalInt index = motion.rig().clipIndex(clip);
+        if (index.isEmpty()) {
+            logger.warn("The model has no clip '{}'; it has {}", clip,
+                    motion.rig().clips().stream().map(Clip::name).toList());
+            return object;
+        }
+        ObjectContent.Mesh mesh = (ObjectContent.Mesh) object.content();
+        return object.withContent(new ObjectContent.Mesh(mesh.mesh(), mesh.material(), mesh.localMatrix(),
+                motion.withClip(index.getAsInt())));
     }
 
     /** Moves a model up or down so that its lowest point touches the floor of the default scene (y = 0). */
     private static List<SceneObject> standOnFloor(List<SceneObject> objects) {
         float lowest = Float.POSITIVE_INFINITY;
         for (SceneObject object : objects) {
-            if (object.content() instanceof ObjectContent.Mesh mesh) {
-                float[] m = object.modelMatrix();
+            SceneObject shown = object.shownAt(0); // an animated model opens at the start of its first clip
+            if (shown.content() instanceof ObjectContent.Mesh mesh) {
+                float[] m = shown.modelMatrix();
                 float[] p = mesh.mesh().positions();
                 for (int i = 0; i < p.length; i += 3) {
                     lowest = Math.min(lowest, m[1] * p[i] + m[5] * p[i + 1] + m[9] * p[i + 2] + m[13]);

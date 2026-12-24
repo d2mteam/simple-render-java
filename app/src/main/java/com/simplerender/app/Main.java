@@ -13,6 +13,9 @@ import javafx.application.Application;
  *   --max-frames &lt;n&gt;   quit after n frames (handy for smoke tests)
  *   --export &lt;file.png&gt; render the start scene, or the project, (1920 x 1080) after --max-frames frames
  *                       (120 if not given), save it as a PNG and quit
+ *   --clip &lt;name|n&gt;     animation that the --model model plays, by name or number from 1 (the first if not given)
+ *   --time &lt;seconds&gt;    where the animation clock starts, also for a project; with --export it stands still there
+ *                       (at 0 if not given), without it a model given with --model plays
  * </pre>
  *
  * <p>This class deliberately does not extend {@link Application}: launching through a

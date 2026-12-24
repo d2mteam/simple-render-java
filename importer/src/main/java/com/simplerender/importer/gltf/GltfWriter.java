@@ -25,6 +25,7 @@ import javax.imageio.stream.MemoryCacheImageOutputStream;
 final class GltfWriter {
     static final int ARRAY_BUFFER = 34962;
     static final int ELEMENT_ARRAY_BUFFER = 34963;
+    private static final int UNSIGNED_SHORT = 5123;
     private static final int UNSIGNED_INT = 5125;
     private static final int FLOAT = 5126;
 
@@ -77,6 +78,49 @@ final class GltfWriter {
         accessor.addProperty("componentType", FLOAT);
         accessor.addProperty("count", numbers.length / size);
         accessor.addProperty("type", "VEC" + size);
+        return add("accessors", accessor);
+    }
+
+    /**
+     * Numbers that are not vertex attributes, such as key times and matrices.
+     *
+     * @param size   how many belong to one element: 1, 3, 4 or 16
+     * @param bounds whether the smallest and largest are written too; only for a size of 1
+     */
+    int addData(float[] numbers, int size, boolean bounds) {
+        JsonObject accessor = new JsonObject();
+        accessor.addProperty("bufferView", addBytes(GltfExtras.bytes(numbers), 0));
+        accessor.addProperty("componentType", FLOAT);
+        accessor.addProperty("count", numbers.length / size);
+        accessor.addProperty("type", size == 1 ? "SCALAR" : size == 16 ? "MAT4" : "VEC" + size);
+        if (bounds) {
+            JsonArray min = new JsonArray();
+            JsonArray max = new JsonArray();
+            float low = numbers[0];
+            float high = numbers[0];
+            for (float number : numbers) {
+                low = Math.min(low, number);
+                high = Math.max(high, number);
+            }
+            min.add(low);
+            max.add(high);
+            accessor.add("min", min);
+            accessor.add("max", max);
+        }
+        return add("accessors", accessor);
+    }
+
+    /** Vertex attributes of four small whole numbers each, such as joints. */
+    int addShorts(int[] numbers) {
+        ByteBuffer data = ByteBuffer.allocate(numbers.length * 2).order(ByteOrder.LITTLE_ENDIAN);
+        for (int number : numbers) {
+            data.putShort((short) number);
+        }
+        JsonObject accessor = new JsonObject();
+        accessor.addProperty("bufferView", addBytes(data.array(), ARRAY_BUFFER));
+        accessor.addProperty("componentType", UNSIGNED_SHORT);
+        accessor.addProperty("count", numbers.length / 4);
+        accessor.addProperty("type", "VEC4");
         return add("accessors", accessor);
     }
 

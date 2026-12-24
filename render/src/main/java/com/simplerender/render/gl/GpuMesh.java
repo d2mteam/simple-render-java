@@ -26,8 +26,10 @@ public final class GpuMesh implements AutoCloseable {
     private final int indexBuffer;
     private final int indexCount;
     private final long bytes;
+    private MeshData loaded;
 
     public GpuMesh(MeshData mesh) {
+        loaded = mesh;
         int[] indices = mesh.indices();
         indexCount = indices.length;
         bytes = (long) mesh.vertexCount() * FLOATS_PER_VERTEX * Float.BYTES + (long) indexCount * Integer.BYTES;
@@ -37,7 +39,7 @@ public final class GpuMesh implements AutoCloseable {
 
         vertexBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vertexBuffer);
-        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, interleave(mesh), GL15.GL_STATIC_DRAW);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, mesh.interleaved(), GL15.GL_STATIC_DRAW);
 
         indexBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indexBuffer);
@@ -52,6 +54,21 @@ public final class GpuMesh implements AutoCloseable {
             offset += ATTRIBUTE_SIZES[location];
         }
         GL30.glBindVertexArray(0);
+    }
+
+    /**
+     * Writes the vertices of another pose of the mesh over the old ones; nothing to do if they are there already.
+     *
+     * @param mesh with the same {@link MeshData#key()} as the one this was made from
+     */
+    public void update(MeshData mesh) {
+        if (mesh == loaded) {
+            return;
+        }
+        loaded = mesh;
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vertexBuffer);
+        // A new store of the same size, so that the driver does not wait for draws that still read the old one.
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, mesh.interleaved(), GL15.GL_STREAM_DRAW);
     }
 
     /** GPU memory used. */
@@ -73,24 +90,5 @@ public final class GpuMesh implements AutoCloseable {
         GL30.glDeleteVertexArrays(vertexArray);
         GL15.glDeleteBuffers(vertexBuffer);
         GL15.glDeleteBuffers(indexBuffer);
-    }
-
-    /** Packs the separate attribute arrays into one array in the layout above. */
-    private static float[] interleave(MeshData mesh) {
-        float[][] attributes = {
-                mesh.positions(), mesh.normals(), mesh.texCoords0(),
-                mesh.texCoords1(), mesh.tangents(), mesh.bitangents(),
-        };
-        int vertexCount = mesh.vertexCount();
-        float[] data = new float[vertexCount * FLOATS_PER_VERTEX];
-        int d = 0;
-        for (int vertex = 0; vertex < vertexCount; vertex++) {
-            for (int a = 0; a < attributes.length; a++) {
-                int size = ATTRIBUTE_SIZES[a];
-                System.arraycopy(attributes[a], vertex * size, data, d, size);
-                d += size;
-            }
-        }
-        return data;
     }
 }

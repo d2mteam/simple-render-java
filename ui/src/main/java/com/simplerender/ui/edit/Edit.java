@@ -1,5 +1,6 @@
 package com.simplerender.ui.edit;
 
+import com.simplerender.animation.MeshMotion;
 import com.simplerender.asset.MeshData;
 import com.simplerender.scene.Environment;
 import com.simplerender.scene.ObjectContent;
@@ -39,10 +40,12 @@ record Edit(String name, List<Change> objects, Environment environmentBefore, En
             return before == null ? after != null : !before.equals(after);
         }
 
-        /** Memory for the mesh that the object had before, unless it still has the same one. */
+        /** Memory for the mesh and the motion that the object had before, as far as it does not have them now. */
         long bytes() {
             MeshData old = mesh(before);
-            return old == null || old == mesh(after) ? 0L : old.bytes();
+            long bytes = old == null || old == mesh(after) ? 0L : old.bytes();
+            MeshMotion motion = before == null ? null : before.motion();
+            return motion == null ? bytes : bytes + motion.bytesBeside(after == null ? null : after.motion());
         }
 
         private static MeshData mesh(SceneObject object) {

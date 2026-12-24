@@ -31,7 +31,11 @@ public final class GltfModelImporter implements ModelImporter {
     private static final String DRACO = "KHR_draco_mesh_compression";
 
     /** A primitive found while walking the nodes, before its material is loaded. */
-    private record FoundPrimitive(String name, MeshData mesh, int materialIndex, float[] transform) {
+    private record FoundPrimitive(String name, GltfAnimationReader.Result shape, int materialIndex) {
+    }
+
+    /** The vertices of a primitive, and the attributes that came out of the Draco decoder, or {@code null}. */
+    record ReadPrimitive(MeshData mesh, Map<String, float[]> decoded) {
     }
 
     @Override
@@ -49,17 +53,18 @@ public final class GltfModelImporter implements ModelImporter {
         }
 
         List<FoundPrimitive> found = new ArrayList<>();
+        GltfAnimationReader animations = new GltfAnimationReader(document);
         for (int node : rootNodes(document)) {
-            visitNode(document, node, Matrix4f.identity(), found);
+            visitNode(document, animations, node, Matrix4f.identity(), found);
         }
 
         GltfMaterialLoader materials = new GltfMaterialLoader(document);
         List<ImportedPrimitive> primitives = new ArrayList<>();
         for (FoundPrimitive primitive : found) {
-            float scale = Matrix4f.averageScale(primitive.transform());
+            float scale = Matrix4f.averageScale(primitive.shape().transform());
             primitives.add(new ImportedPrimitive(
-                    primitive.name(), primitive.mesh(), materials.load(primitive.materialIndex(), scale),
-                    primitive.transform()));
+                    primitive.name(), primitive.shape().mesh(), materials.load(primitive.materialIndex(), scale),
+                    primitive.shape().transform(), primitive.shape().motion()));
         }
         logger.info("Imported {} primitive(s) from {}", primitives.size(), path.getFileName());
         JsonObject asset = document.root().getAsJsonObject("asset");
@@ -96,7 +101,8 @@ public final class GltfModelImporter implements ModelImporter {
         return roots;
     }
 
-    private void visitNode(GltfDocument document, int nodeIndex, float[] parentTransform, List<FoundPrimitive> out) {
+    private void visitNode(GltfDocument document, GltfAnimationReader animations, int nodeIndex,
+            float[] parentTransform, List<FoundPrimitive> out) {
         JsonObject node = document.object("nodes", nodeIndex);
         if (node == null) {
             return;
@@ -108,16 +114,17 @@ public final class GltfModelImporter implements ModelImporter {
             String name = name(node, mesh);
             for (int i = 0; i < primitives.size(); i++) {
                 JsonObject primitive = primitives.get(i).getAsJsonObject();
-                MeshData data = readPrimitive(document, primitive, mesh);
-                if (data != null) {
+                ReadPrimitive read = readPrimitive(document, primitive, mesh);
+                if (read != null) {
                     String primitiveName = name != null && primitives.size() > 1 ? name + " " + (i + 1) : name;
-                    out.add(new FoundPrimitive(primitiveName, data, GltfDocument.intOr(primitive, "material", -1),
-                            transform));
+                    out.add(new FoundPrimitive(primitiveName,
+                            animations.apply(nodeIndex, primitive, read.mesh(), read.decoded(), transform),
+                            GltfDocument.intOr(primitive, "material", -1)));
                 }
             }
         }
         for (JsonElement child : GltfDocument.array(node, "children")) {
-            visitNode(document, child.getAsInt(), transform, out);
+            visitNode(document, animations, child.getAsInt(), transform, out);
         }
     }
 
@@ -140,25 +147,13 @@ public final class GltfModelImporter implements ModelImporter {
         float[] r = node.has("rotation") ? floats(node.getAsJsonArray("rotation")) : new float[] { 0, 0, 0, 1 };
         float[] s = node.has("scale") ? floats(node.getAsJsonArray("scale")) : new float[] { 1, 1, 1 };
 
-        // Rotation quaternion (x, y, z, w) to a 3x3 matrix, each column scaled.
-        float x2 = r[0] + r[0];
-        float y2 = r[1] + r[1];
-        float z2 = r[2] + r[2];
-        float xx = r[0] * x2, xy = r[0] * y2, xz = r[0] * z2;
-        float yy = r[1] * y2, yz = r[1] * z2, zz = r[2] * z2;
-        float wx = r[3] * x2, wy = r[3] * y2, wz = r[3] * z2;
-        return new float[] {
-                (1 - (yy + zz)) * s[0], (xy + wz) * s[0], (xz - wy) * s[0], 0,
-                (xy - wz) * s[1], (1 - (xx + zz)) * s[1], (yz + wx) * s[1], 0,
-                (xz + wy) * s[2], (yz - wx) * s[2], (1 - (xx + yy)) * s[2], 0,
-                t[0], t[1], t[2], 1,
-        };
+        return Matrix4f.fromQuaternion(t, r, s);
     }
 
     // ---- Mesh primitives --------------------------------------------------------------------
 
     /** Reads one primitive's vertex data, or returns {@code null} if it cannot be used. */
-    MeshData readPrimitive(GltfDocument document, JsonObject primitive, JsonObject mesh) {
+    ReadPrimitive readPrimitive(GltfDocument document, JsonObject primitive, JsonObject mesh) {
         JsonObject attributes = primitive.getAsJsonObject("attributes");
         boolean draco = primitive.has("extensions") && primitive.getAsJsonObject("extensions").has(DRACO);
 
@@ -167,6 +162,7 @@ public final class GltfModelImporter implements ModelImporter {
         float[] texCoords0;
         float[] texCoords1;
         int[] indices;
+        Map<String, float[]> attributesDecoded = null;
         if (draco) {
             DracoDecoder.DecodedDracoMesh decoded;
             try {
@@ -179,6 +175,7 @@ public final class GltfModelImporter implements ModelImporter {
                 logger.warn("Skipping a Draco primitive without positions");
                 return null;
             }
+            attributesDecoded = decoded.attributes();
             positions = decoded.attributes().get("POSITION");
             normals = decoded.attributes().get("NORMAL");
             texCoords0 = decoded.attributes().get("TEXCOORD_0");
@@ -209,10 +206,11 @@ public final class GltfModelImporter implements ModelImporter {
         float[] tangents = draco ? null : optionalFloats(document, attributes, "TANGENT", 4);
         if (tangents != null && tangents.length == vertexCount * 4) {
             float[][] frame = tangentFrame(tangents, normals);
-            return new MeshData(positions, normals, frame[0], frame[1], texCoords0, texCoords1, indices,
-                    shape(mesh, positions));
+            return new ReadPrimitive(new MeshData(positions, normals, frame[0], frame[1], texCoords0, texCoords1,
+                    indices, shape(mesh, positions)), attributesDecoded);
         }
-        return new MeshData(positions, normals, texCoords0, texCoords1, indices); // tangents are generated
+        MeshData data = new MeshData(positions, normals, texCoords0, texCoords1, indices); // tangents are generated
+        return new ReadPrimitive(data, attributesDecoded);
     }
 
     /** What the mesh was made from, if this editor has saved it. */

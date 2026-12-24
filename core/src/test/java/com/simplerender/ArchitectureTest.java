@@ -12,18 +12,22 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
- * Guards the layering inside {@code core}: {@code scene  ─►  particle, asset  ─►  math}. Dependencies
- * between modules need no test, because Gradle does not compile an import in the wrong direction.
+ * Guards the layering inside {@code core}: {@code scene  ─►  animation  ─►  asset  ─►  math}, and
+ * {@code scene  ─►  particle  ─►  math}. Dependencies between modules need no test, because Gradle does not
+ * compile an import in the wrong direction.
  */
 class ArchitectureTest {
     private static final Path SOURCES = Path.of("src/main/java");
 
     /** Package prefix -> import prefixes it must not use. */
     private static final Map<String, List<String>> FORBIDDEN_IMPORTS = Map.of(
-            "com.simplerender.math", List.of("com.simplerender.asset", "com.simplerender.particle",
+            "com.simplerender.math", List.of("com.simplerender.asset", "com.simplerender.animation",
+                    "com.simplerender.particle", "com.simplerender.scene"),
+            "com.simplerender.asset", List.of("com.simplerender.animation", "com.simplerender.particle",
                     "com.simplerender.scene"),
-            "com.simplerender.asset", List.of("com.simplerender.particle", "com.simplerender.scene"),
-            "com.simplerender.particle", List.of("com.simplerender.asset", "com.simplerender.scene"));
+            "com.simplerender.animation", List.of("com.simplerender.particle", "com.simplerender.scene"),
+            "com.simplerender.particle", List.of("com.simplerender.asset", "com.simplerender.animation",
+                    "com.simplerender.scene"));
 
     @Test
     void layersOnlyDependDownwards() throws IOException {

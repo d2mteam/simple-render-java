@@ -1,5 +1,6 @@
 package com.simplerender.scene;
 
+import com.simplerender.animation.MeshMotion;
 import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.MeshData;
 import com.simplerender.particle.EmitterSettings;
@@ -12,14 +13,22 @@ public sealed interface ObjectContent {
      *
      * @param localMatrix rotation and scale that came with the model file, applied before the
      *                    object's own {@link Transform} (column-major)
+     * @param motion      how an animated mesh moves, or {@code null}; {@code mesh} and {@code localMatrix} are then
+     *                    its rest pose
      */
-    record Mesh(MeshData mesh, MaterialData material, float[] localMatrix) implements ObjectContent {
+    record Mesh(MeshData mesh, MaterialData material, float[] localMatrix, MeshMotion motion)
+            implements ObjectContent {
+        public Mesh(MeshData mesh, MaterialData material, float[] localMatrix) {
+            this(mesh, material, localMatrix, null);
+        }
+
+        /** Another mesh in the same place. It does not move: joints and morph targets belong to the old vertices. */
         public Mesh withMesh(MeshData mesh) {
             return new Mesh(mesh, material, localMatrix);
         }
 
         public Mesh withMaterial(MaterialData material) {
-            return new Mesh(mesh, material, localMatrix);
+            return new Mesh(mesh, material, localMatrix, motion);
         }
     }
 

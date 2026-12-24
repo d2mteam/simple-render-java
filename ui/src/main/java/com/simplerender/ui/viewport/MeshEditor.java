@@ -101,6 +101,10 @@ final class MeshEditor {
             status.show("Select a mesh to edit its shape");
             return;
         }
+        if (content.motion() != null) {
+            status.show(wanted.name() + " is animated: press \"Convert to mesh\" in the Object tab to edit it");
+            return;
+        }
         int triangles = ModifiedMesh.editedTriangles(content.mesh());
         if (triangles > MAX_TRIANGLES && !(content.mesh().shape() instanceof Spline)) {
             status.show(wanted.name() + " has " + triangles + " triangles; Edit Mode only works with up to "
@@ -128,7 +132,7 @@ final class MeshEditor {
         } catch (ArithmeticException e) {
             return false; // scaled to nothing
         }
-        return object.visible() && object.content() instanceof ObjectContent.Mesh;
+        return object.visible() && object.content() instanceof ObjectContent.Mesh && object.motion() == null;
     }
 
     private void documentChanged() {
@@ -254,7 +258,7 @@ final class MeshEditor {
     }
 
     private ElementPicker picker(ViewMapping view) {
-        return new ElementPicker(view, document.objects(), object, mesh, isSpline(),
+        return new ElementPicker(view, document.scene().shownObjects(), object, mesh, isSpline(),
                 shape instanceof ModifiedMesh modified ? modified.reflections() : List.of());
     }
 

@@ -1,6 +1,7 @@
 package com.simplerender.ui;
 
 import com.simplerender.importer.ModelImporters;
+import com.simplerender.scene.BoundingSphere;
 import com.simplerender.scene.SceneObject;
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.viewport.Viewport;
@@ -41,29 +42,34 @@ final class ModelOpener {
         }
     }
 
-    /** Like {@link #open}, for the model given on the command line, which is not an unsaved change. */
-    CompletableFuture<Void> openAtStart(Path path) {
-        return open(path, true);
+    /**
+     * Like {@link #open}, for the model given on the command line, which is not an unsaved change.
+     *
+     * @param clip name or number of its animation, or {@code null}
+     * @param play whether it starts to play; not for an exported picture, which shows the time that was given
+     */
+    CompletableFuture<Void> openAtStart(Path path, String clip, boolean play) {
+        return open(path, clip, play, true);
     }
 
     /** Returns a future that completes on the JavaFX thread once the objects are in the scene, or loading failed. */
     CompletableFuture<Void> open(Path path) {
-        return open(path, false);
+        return open(path, null, true, false);
     }
 
-    private CompletableFuture<Void> open(Path path, boolean atStart) {
+    private CompletableFuture<Void> open(Path path, String clip, boolean play, boolean atStart) {
         String name = path.getFileName().toString();
         status.show("Loading " + name + "…");
         CompletableFuture<Void> done = new CompletableFuture<>();
-        CompletableFuture.supplyAsync(() -> importers.load(path), executor)
-                .whenComplete((objects, error) -> Platform.runLater(() -> {
+        CompletableFuture.supplyAsync(() -> load(path, clip), executor)
+                .whenComplete((model, error) -> Platform.runLater(() -> {
                     try {
                         if (error != null) {
                             Throwable cause = error instanceof CompletionException ? error.getCause() : error;
                             status.showError("Could not open " + name, cause);
                         } else {
                             boolean unchanged = !document.isModified();
-                            add(objects, name);
+                            add(model, name, play, atStart);
                             if (atStart && unchanged) {
                                 document.markSaved(document.state());
                             }
@@ -75,14 +81,33 @@ final class ModelOpener {
         return done;
     }
 
-    private void add(List<SceneObject> objects, String name) {
+    /** A model and the space that it takes, or {@code null} if it is empty. */
+    private record Model(List<SceneObject> objects, BoundingSphere area) {
+    }
+
+    private Model load(Path path, String clip) {
+        List<SceneObject> objects = importers.load(path, clip);
+        return new Model(objects, objects.isEmpty() ? null : BoundingSphere.ofMovement(objects));
+    }
+
+    private void add(Model model, String name, boolean play, boolean atStart) {
+        List<SceneObject> objects = model.objects();
         if (objects.isEmpty()) {
             status.show(name + " has nothing to show");
             return;
         }
+        boolean others = document.objects().stream().anyMatch(object -> object.motion() != null);
         document.add(objects);
         document.commit("Open model");
-        viewport.frame(objects);
+        viewport.frame(model.area());
+        if (objects.stream().anyMatch(SceneObject::isAnimated)) {
+            if (!others && !atStart) {
+                document.scene().setAnimationTime(0);
+            }
+            if (play) {
+                document.scene().setPlaying(true);
+            }
+        }
         status.show("Opened " + name + " (" + objects.size() + " object(s))");
     }
 }

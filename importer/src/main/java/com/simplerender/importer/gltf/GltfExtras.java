@@ -35,7 +35,7 @@ import java.util.zip.CRC32;
  * kept the extras, they no longer fit, and are left out.
  */
 final class GltfExtras {
-    private static final String KEY = "simpleRender";
+    static final String KEY = "simpleRender";
     private static final String CHECKSUM = "checksum";
 
     /** Finds a picture of the file. */

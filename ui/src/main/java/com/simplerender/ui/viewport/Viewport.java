@@ -153,7 +153,7 @@ public final class Viewport {
                 selected.remove(editor.object().id()); // its edges are drawn instead of a box
             }
             long activeId = document.active().map(SceneObject::id).orElse(-1L);
-            overlay.draw(mapping(), document.objects(), selected, activeId, transformation);
+            overlay.draw(mapping(), scene.shownObjects(), selected, activeId, transformation);
             selectionBox().ifPresent(overlay::drawSelectionBox);
         }
     }
@@ -229,15 +229,22 @@ public final class Viewport {
 
     /** Moves the camera back until the selection (or, with nothing selected, everything) is in view. */
     public void frameSelection() {
-        frame(document.selection().isEmpty() ? document.objects() : document.selection());
+        List<SceneObject> objects = document.selection().isEmpty() ? document.objects() : document.selection();
+        if (!objects.isEmpty()) {
+            frame(BoundingSphere.around(shown(objects)));
+        }
     }
 
-    /** Frames objects that were just added, such as a loaded model. */
-    public void frame(List<SceneObject> objects) {
-        if (!objects.isEmpty()) {
-            float aspectRatio = (float) (root.getWidth() / Math.max(root.getHeight(), 1));
-            scene.frameCamera(BoundingSphere.around(objects), aspectRatio);
-        }
+    /** Moves the camera back until this part of the world is in view. */
+    public void frame(BoundingSphere area) {
+        float aspectRatio = (float) (root.getWidth() / Math.max(root.getHeight(), 1));
+        scene.frameCamera(area, aspectRatio);
+    }
+
+    /** The objects as they are on the screen: animated meshes in their pose of this moment. */
+    private List<SceneObject> shown(List<SceneObject> objects) {
+        double time = scene.animationTime();
+        return objects.stream().map(object -> object.shownAt(time)).toList();
     }
 
     // ---- Edit Mode --------------------------------------------------------------------------
@@ -476,7 +483,7 @@ public final class Viewport {
                 status.showHints(HINTS_FLYING);
             }
             case MIDDLE -> document.active().ifPresent(object -> scene.setCameraPivot(editor.isActive()
-                    ? editor.center() : BoundingSphere.around(document.selection()).center()));
+                    ? editor.center() : BoundingSphere.around(shown(document.selection())).center()));
             default -> { }
         }
     }
@@ -548,7 +555,7 @@ public final class Viewport {
         }
         ViewMapping view = mapping();
         Ray ray = view.rayThrough(mouseX, mouseY);
-        Optional<Picker.Hit> mesh = Picker.pick(ray, document.objects());
+        Optional<Picker.Hit> mesh = Picker.pick(ray, scene.shownObjects());
         float meshDistance = mesh.map(Picker.Hit::distance).orElse(Float.POSITIVE_INFINITY);
         SceneObject hit = iconAt(view, ray, meshDistance).orElse(mesh.map(Picker.Hit::object).orElse(null));
         if (hit == null) {

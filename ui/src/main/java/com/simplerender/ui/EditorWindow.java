@@ -55,7 +55,11 @@ public final class EditorWindow {
     private final NodeEditor nodeEditor;
     private final BooleanProperty showNodes = new SimpleBooleanProperty(false);
     private final String initialShader;
+    private final Timeline timeline;
     private PostProcessSettings sentPostProcess;
+    private String startClip;
+    private double startTime;
+    private boolean startPlaying;
 
     public EditorWindow(Engine engine, String initialShader) {
         this.engine = engine;
@@ -65,13 +69,27 @@ public final class EditorWindow {
         opener = new ModelOpener(document, viewport, status, background);
         nodeEditor = new NodeEditor(document, background, status);
         projects = new ProjectFiles(document, viewport, status, background);
-        shortcuts = new Shortcuts(document, viewport, status, nodeEditor, projects);
+        timeline = new Timeline(document);
+        shortcuts = new Shortcuts(document, viewport, status, nodeEditor, projects, timeline);
         addMenu = new AddMenu(document);
         exportModel = new ExportModel(document, status, background);
         exportPng = new ExportPng(engine, status, background);
         objectList = new ObjectList(document);
         properties = new PropertiesPanel(document, background, status, () -> showNodes.set(true));
         resizeEngineWith(viewport.node());
+    }
+
+    /**
+     * What the command line says about animations; call before {@link #show}.
+     *
+     * @param clip name or number of the clip of the model, or {@code null}
+     * @param time seconds on the clock
+     * @param play whether the model, if it has clips, starts to play
+     */
+    public void startAnimationWith(String clip, double time, boolean play) {
+        startClip = clip;
+        startTime = time;
+        startPlaying = play;
     }
 
     /** Shows the window and starts the engine. The files that are not {@code null} are loaded first. */
@@ -88,7 +106,8 @@ public final class EditorWindow {
         side.setPrefWidth(360);
         side.setMinWidth(300);
         // The node editor sits below the viewport, like Blender's Shader Editor, while "Nodes" is on.
-        SplitPane main = new SplitPane(viewport.node());
+        viewport.node().setMinSize(0, 0); // gives way to the timeline below it
+        SplitPane main = new SplitPane(new BorderPane(viewport.node(), null, null, timeline.node(), null));
         main.setOrientation(javafx.geometry.Orientation.VERTICAL);
         showNodes.addListener((observable, was, shown) -> {
             if (shown && !main.getItems().contains(nodeEditor.node())) {
@@ -121,13 +140,14 @@ public final class EditorWindow {
         engine.requestPostProcessSettings(document.postProcess());
         sentPostProcess = document.postProcess();
         document.addListener(this::sendPostProcessSettings);
+        engine.scene().setAnimationTime(startTime);
         if (projectPath == null && modelPath == null) {
             status.show("Ready. Add something from the Add menu, or open a model.");
         } else {
             CompletableFuture<Void> loaded = projectPath == null ? CompletableFuture.completedFuture(null)
-                    : projects.open(projectPath);
+                    : projects.open(projectPath).thenRun(() -> engine.scene().setAnimationTime(startTime));
             engine.countFramesAfter(modelPath == null ? loaded
-                    : loaded.thenCompose(nothing -> opener.openAtStart(modelPath)));
+                    : loaded.thenCompose(nothing -> opener.openAtStart(modelPath, startClip, startPlaying)));
         }
         engine.start(new EngineHost() {
             @Override

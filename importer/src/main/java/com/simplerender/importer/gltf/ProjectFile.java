@@ -7,10 +7,13 @@ import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonSerializer;
+import com.simplerender.animation.MeshMotion;
 import com.simplerender.asset.HdrImage;
 import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.MeshData;
 import com.simplerender.asset.Shape;
+import com.simplerender.importer.gltf.SavedAnimation.SavedPart;
+import com.simplerender.importer.gltf.SavedAnimation.SavedRig;
 import com.simplerender.particle.EmitterPreset;
 import com.simplerender.particle.EmitterSettings;
 import com.simplerender.scene.Camera;
@@ -31,6 +34,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntFunction;
@@ -58,6 +62,8 @@ public final class ProjectFile {
         Map<List<Object>, Integer> meshes = new HashMap<>(); // by mesh data and material
         JsonArray objects = new JsonArray();
         JsonArray nodes = new JsonArray();
+        GltfAnimationWriter animations = new GltfAnimationWriter(exporter);
+        Map<Integer, JsonObject> animated = new LinkedHashMap<>(); // by the number of the animation writer
         for (SceneObject object : project.objects()) {
             JsonObject json = new JsonObject();
             json.addProperty("name", object.name());
@@ -70,6 +76,14 @@ public final class ProjectFile {
                         // glTF does not allow a mesh without triangles; what it was made from is still kept.
                         json.addProperty("material", exporter.materials.add(content.material()));
                         json.add("empty", GltfExtras.ofShape(content.mesh().shape(), new float[0]));
+                        break;
+                    }
+                    if (content.motion() != null) {
+                        // The mesh, its skin and its morph targets are written once, not bent.
+                        int[] written = animations.add(object, content, object.visible(), true);
+                        animated.put(written[0], json);
+                        json.addProperty("mesh", written[1]);
+                        json.addProperty("material", exporter.materials.add(content.material()));
                         break;
                     }
                     int mesh = meshes.computeIfAbsent(List.of(content.mesh(), content.material()),
@@ -87,6 +101,11 @@ public final class ProjectFile {
         }
 
         JsonObject content = new JsonObject();
+        if (!animated.isEmpty()) {
+            animations.finish().forEach(nodes::add);
+            animated.forEach((number, json) -> json.add("motion", gson.toJsonTree(animations.part(number, false))));
+            content.add("rigs", gson.toJsonTree(animations.rigs()));
+        }
         content.addProperty("version", VERSION);
         content.add("objects", objects);
         content.add("environment", gson.toJsonTree(project.environment()));
@@ -135,6 +154,12 @@ public final class ProjectFile {
         GltfModelImporter importer = new GltfModelImporter();
         GltfMaterialLoader materials = new GltfMaterialLoader(document);
         Map<Integer, MeshData> meshes = new HashMap<>(); // by the accessor of their indices
+        GltfAnimationReader animations = new GltfAnimationReader(document);
+        List<GltfAnimationReader.Loaded> rigs = new ArrayList<>(); // parts of a model share one
+        for (JsonElement rig : content.has("rigs") ? content.getAsJsonArray("rigs") : new JsonArray()) {
+            rigs.add(animations.load(gson.fromJson(rig, SavedRig.class)));
+        }
+        Map<Long, Long> copies = new HashMap<>();
         List<SceneObject> objects = new ArrayList<>();
         for (JsonElement element : content.getAsJsonArray("objects")) {
             JsonObject json = element.getAsJsonObject();
@@ -153,7 +178,18 @@ public final class ProjectFile {
                 MaterialData material = materials.load(json.get("material").getAsInt(), 1.0f);
                 float[] localMatrix = gson.fromJson(json.get("localMatrix"), float[].class);
                 require(localMatrix.length == 16);
-                what = new ObjectContent.Mesh(data, material, localMatrix);
+                MeshMotion motion = null;
+                if (json.has("motion")) {
+                    SavedPart part = gson.fromJson(json.get("motion"), SavedPart.class);
+                    JsonObject primitive = document.object("meshes", json.get("mesh").getAsInt())
+                            .getAsJsonArray("primitives").get(0).getAsJsonObject();
+                    GltfAnimationReader.Result moving = animations.restore(rigs.get(part.rig()), part, primitive, data,
+                            copies.computeIfAbsent(part.copy(), c -> MeshMotion.newCopy()));
+                    data = moving.mesh();
+                    motion = moving.motion();
+                    require(motion != null);
+                }
+                what = new ObjectContent.Mesh(data, material, localMatrix, motion);
             }
             Transform transform = settings(gson, json.getAsJsonObject("transform"), Transform.IDENTITY,
                     Transform.class);
@@ -173,9 +209,9 @@ public final class ProjectFile {
         JsonObject mesh = document.object("meshes", number);
         JsonObject primitive = mesh.getAsJsonArray("primitives").get(0).getAsJsonObject();
         return known.computeIfAbsent(primitive.get("indices").getAsInt(), indices -> {
-            MeshData read = importer.readPrimitive(document, primitive, mesh);
+            GltfModelImporter.ReadPrimitive read = importer.readPrimitive(document, primitive, mesh);
             require(read != null);
-            return read;
+            return read.mesh();
         });
     }
 

@@ -31,6 +31,7 @@ public final class MeshData {
     private final Vector3f boundsCenter;
     private final float boundsRadius;
     private final Shape shape;
+    private final Object key;
 
     /** Mesh with one UV set; tangents are generated. */
     public MeshData(float[] positions, float[] normals, float[] texCoords, int[] indices) {
@@ -67,6 +68,7 @@ public final class MeshData {
             int[] indices,
             Shape shape) {
         this.shape = shape;
+        this.key = null;
         this.positions = Arrays.copyOf(positions, positions.length);
         this.normals = copyWithoutZeroVectors(normals);
         int vertexCount = this.positions.length / 3;
@@ -84,6 +86,45 @@ public final class MeshData {
         }
         this.boundsCenter = computeBoundsCenter(this.positions);
         this.boundsRadius = computeBoundsRadius(this.positions, boundsCenter);
+    }
+
+    /** A moved version of {@code original}; see {@link #deformed}. */
+    private MeshData(MeshData original, float[] positions, float[] normals, float[] tangents, float[] bitangents,
+            Object key) {
+        this.positions = positions;
+        this.normals = normals;
+        this.tangents = tangents;
+        this.bitangents = bitangents;
+        this.texCoords0 = original.texCoords0;
+        this.texCoords1 = original.texCoords1;
+        this.indices = original.indices;
+        this.shape = null;
+        this.key = key;
+        this.boundsCenter = computeBoundsCenter(positions);
+        this.boundsRadius = computeBoundsRadius(positions, boundsCenter);
+    }
+
+    /**
+     * This mesh with its vertices somewhere else, as in a frame of an animation. UVs and indices are shared, and the
+     * arrays are taken over without copying them, so the caller must not change them afterwards.
+     *
+     * @param key see {@link #key()}
+     */
+    public MeshData deformed(float[] positions, float[] normals, float[] tangents, float[] bitangents, Object key) {
+        return new MeshData(this, positions, normals, tangents, bitangents, key);
+    }
+
+    /** This mesh as one that will not move: without a {@link #key}. */
+    public MeshData still() {
+        return key == null ? this : deformed(positions, normals, tangents, bitangents, null);
+    }
+
+    /**
+     * What stays the same while a mesh is deformed frame after frame, or {@code null}. Meshes with the same key have
+     * the same number of vertices and triangles, so the renderer can reuse its buffers for them.
+     */
+    public Object key() {
+        return key;
     }
 
     public float[] positions() {
@@ -112,6 +153,28 @@ public final class MeshData {
 
     public int[] indices() {
         return Arrays.copyOf(indices, indices.length);
+    }
+
+    /**
+     * All attributes vertex after vertex, 16 numbers each: position, normal, UV 0, UV 1, tangent, bitangent. This is
+     * what a vertex buffer holds; it is made in one go because animated meshes need it in every frame.
+     */
+    public float[] interleaved() {
+        float[] data = new float[vertexCount() * 16];
+        for (int v = 0, d = 0; v < vertexCount(); v++) {
+            for (int i = v * 3; i < v * 3 + 3; i++, d++) {
+                data[d] = positions[i];
+                data[d + 3] = normals[i];
+                data[d + 10] = tangents[i];
+                data[d + 13] = bitangents[i];
+            }
+            for (int i = v * 2; i < v * 2 + 2; i++, d++) {
+                data[d + 3] = texCoords0[i];
+                data[d + 5] = texCoords1[i];
+            }
+            d += 11;
+        }
+        return data;
     }
 
     /** Read-only view of {@link #positions()} that does not copy them. */

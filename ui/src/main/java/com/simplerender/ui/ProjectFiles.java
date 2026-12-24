@@ -252,6 +252,8 @@ final class ProjectFiles {
 
     private void replace(Project project, Path from) {
         file = from; // first: the title is updated while the document changes
+        document.scene().setPlaying(false); // a project opens with its animations standing at the start
+        document.scene().setAnimationTime(0);
         document.replaceAll(project);
     }
 

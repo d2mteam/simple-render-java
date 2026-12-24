@@ -27,6 +27,8 @@ public final class Scene {
     private final Map<Long, ParticleSystem> particleSystems = new HashMap<>(); // by object id
     private Environment environment = Environment.DEFAULT;
     private EditOverlay editOverlay; // null unless a mesh is being edited
+    private double animationTime;
+    private boolean playing;
 
     /** An empty scene: no objects and no lights except the sky. */
     public Scene() {
@@ -40,9 +42,12 @@ public final class Scene {
 
     // ---- Every frame ------------------------------------------------------------------------
 
-    /** Advances the simulation by one frame: moves the camera and the particles. */
+    /** Advances the simulation by one frame: moves the camera and the particles, and the clock of the animations. */
     public synchronized void update(float deltaSeconds, InputState input) {
         cameraController.update(camera, deltaSeconds, input);
+        if (playing) {
+            animationTime += deltaSeconds;
+        }
         for (SceneObject object : objects) {
             if (object.content() instanceof ObjectContent.Emitter emitter) {
                 particleSystems.computeIfAbsent(object.id(), id -> new ParticleSystem())
@@ -56,7 +61,7 @@ public final class Scene {
         List<SceneSnapshot.LightItem> lights = new ArrayList<>();
         List<SceneSnapshot.MeshItem> meshes = new ArrayList<>();
         List<ParticleBatch> particles = new ArrayList<>();
-        for (SceneObject object : objects) {
+        for (SceneObject object : shownObjects()) {
             if (!object.visible()) {
                 continue;
             }
@@ -74,6 +79,37 @@ public final class Scene {
             }
         }
         return new SceneSnapshot(camera.snapshot(), environment, lights, meshes, particles, editOverlay);
+    }
+
+    // ---- Animation --------------------------------------------------------------------------
+
+    /** Seconds on the clock that all animations follow; each clip repeats by itself. */
+    public synchronized double animationTime() {
+        return animationTime;
+    }
+
+    public synchronized void setAnimationTime(double seconds) {
+        animationTime = seconds;
+    }
+
+    /** Whether {@link #update} moves the clock on. */
+    public synchronized boolean isPlaying() {
+        return playing;
+    }
+
+    public synchronized void setPlaying(boolean playing) {
+        this.playing = playing;
+    }
+
+    /**
+     * The objects as they look now, in the order of {@link #objects()}: the same objects, but animated meshes are
+     * deformed and moved, for example to pick or frame them. Do not hand these back to {@link #replace}.
+     */
+    public synchronized List<SceneObject> shownObjects() {
+        // Models have many meshes: bend them side by side. Each remembers its pose until the clock moves.
+        objects.stream().filter(object -> object.visible() && object.isAnimated()).toList()
+                .parallelStream().forEach(object -> object.shownAt(animationTime));
+        return objects.stream().map(object -> object.shownAt(animationTime)).toList();
     }
 
     // ---- Objects ----------------------------------------------------------------------------

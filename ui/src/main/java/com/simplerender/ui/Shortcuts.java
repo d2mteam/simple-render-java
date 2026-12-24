@@ -28,8 +28,11 @@ final class Shortcuts {
     private final NodeEditor nodeEditor;
 
     private final ProjectFiles projects;
+    private final Timeline timeline;
 
-    Shortcuts(Document document, Viewport viewport, StatusBar status, NodeEditor nodeEditor, ProjectFiles projects) {
+    Shortcuts(Document document, Viewport viewport, StatusBar status, NodeEditor nodeEditor, ProjectFiles projects,
+            Timeline timeline) {
+        this.timeline = timeline;
         this.projects = projects;
         this.document = document;
         this.viewport = viewport;
@@ -64,6 +67,10 @@ final class Shortcuts {
             if (key == KeyCode.ENTER || key == KeyCode.ESCAPE) {
                 Platform.runLater(viewport::focusView); // done typing: the view gets the keys back
             }
+            return;
+        }
+        if (key == KeyCode.SPACE && !viewport.isTransforming() && timeline.toggle()) {
+            event.consume();
             return;
         }
         if (viewport.isFlying()) {

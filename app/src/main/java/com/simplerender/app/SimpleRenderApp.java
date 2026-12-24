@@ -22,6 +22,8 @@ public final class SimpleRenderApp extends Application {
         engine = new Engine(options.engineConfig());
         DefaultScene.setUp(engine.scene(), options.modelPath() == null);
         window = new EditorWindow(engine, options.engineConfig().shaderName());
+        // An exported picture is taken with the clock standing still, so that it is always the same.
+        window.startAnimationWith(options.clip(), options.time(), options.engineConfig().exportFile() == null);
         window.show(stage, options.projectPath(), options.modelPath());
     }
 

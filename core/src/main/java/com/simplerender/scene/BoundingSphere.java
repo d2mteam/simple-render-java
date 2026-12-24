@@ -1,13 +1,17 @@
 package com.simplerender.scene;
 
+import com.simplerender.animation.MeshMotion;
 import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
+import java.util.ArrayList;
 import java.util.List;
 
 /** A sphere around one or more objects in the world. Tells the camera what to look at. */
 public record BoundingSphere(Vector3f center, float radius) {
     /** Lights and emitters have no size of their own; this frames them with some surroundings. */
     private static final float RADIUS_WITHOUT_MESH = 0.5f;
+    /** How many moments of a clip stand for all of it. */
+    private static final int MOMENTS = 12;
 
     public static BoundingSphere of(SceneObject object) {
         if (!(object.content() instanceof ObjectContent.Mesh mesh)) {
@@ -20,9 +24,31 @@ public record BoundingSphere(Vector3f center, float radius) {
                 mesh.mesh().boundsRadius() * largestScale);
     }
 
+    /**
+     * A sphere around all objects and everywhere that their clips take them, judged by a few moments of each.
+     * {@code objects} must not be empty.
+     */
+    public static BoundingSphere ofMovement(List<SceneObject> objects) {
+        // Only the spheres are kept: the posed meshes of all moments together could take much memory.
+        List<BoundingSphere> spheres = new ArrayList<>(objects.stream().map(BoundingSphere::of).toList());
+        for (int i = 0; i < MOMENTS; i++) {
+            for (SceneObject object : objects) {
+                if (object.isAnimated()) {
+                    MeshMotion motion = object.motion();
+                    double duration = motion.rig().clips().get(motion.clip()).duration();
+                    spheres.add(of(object.shownAt(duration * i / MOMENTS)));
+                }
+            }
+        }
+        return enclosing(spheres);
+    }
+
     /** A sphere around all objects. {@code objects} must not be empty. */
     public static BoundingSphere around(List<SceneObject> objects) {
-        List<BoundingSphere> spheres = objects.stream().map(BoundingSphere::of).toList();
+        return enclosing(objects.stream().map(BoundingSphere::of).toList());
+    }
+
+    private static BoundingSphere enclosing(List<BoundingSphere> spheres) {
         Vector3f min = spheres.get(0).center();
         Vector3f max = min;
         for (BoundingSphere s : spheres) {

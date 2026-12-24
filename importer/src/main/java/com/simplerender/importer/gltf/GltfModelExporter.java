@@ -1,14 +1,18 @@
 package com.simplerender.importer.gltf;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.simplerender.asset.MaterialData;
 import com.simplerender.asset.MeshData;
+import com.simplerender.importer.gltf.SavedAnimation.Saved;
 import com.simplerender.math.Matrix4f;
 import com.simplerender.math.Vector3f;
 import com.simplerender.scene.ObjectContent;
 import com.simplerender.scene.SceneObject;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -33,12 +37,28 @@ public final class GltfModelExporter {
     /** Writes the meshes among {@code objects}. Blocks, so the editor calls it on a background thread. */
     public static void export(List<SceneObject> objects, Path path) throws IOException {
         GltfModelExporter exporter = new GltfModelExporter();
+        GltfAnimationWriter animations = new GltfAnimationWriter(exporter);
+        List<Integer> animated = new ArrayList<>(); // numbers of the animation writer
         JsonArray roots = new JsonArray();
         for (SceneObject object : objects) {
             // glTF does not allow an empty mesh.
             if (object.content() instanceof ObjectContent.Mesh content && content.mesh().indexBuffer().limit() > 0) {
-                roots.add(exporter.addNode(object, content, exporter.addMesh(object.name(), content)));
+                if (content.motion() != null) {
+                    animated.add(animations.add(object, content, true, false)[0]);
+                } else {
+                    roots.add(exporter.addNode(object, content, exporter.addMesh(object.name(), content)));
+                }
             }
+        }
+        if (!animated.isEmpty()) {
+            animations.finish().forEach(roots::add);
+            Saved saved = new Saved(animations.placedRigs(),
+                    animated.stream().map(number -> animations.part(number, true)).toList());
+            JsonObject content = new JsonObject();
+            content.add(SavedAnimation.KEY, new Gson().toJsonTree(saved));
+            JsonObject extras = new JsonObject();
+            extras.add(GltfExtras.KEY, content);
+            exporter.file.root().add("extras", extras);
         }
         if (roots.isEmpty()) {
             throw new IOException("There is no mesh to save");
@@ -80,11 +100,20 @@ public final class GltfModelExporter {
     }
 
     int addMesh(String name, ObjectContent.Mesh content) {
-        MeshData data = content.mesh();
+        return addMesh(name, content.mesh(), primitive(content.mesh(), content.material()));
+    }
+
+    /** The triangles of a mesh with their material, to which more may be added. */
+    JsonObject primitive(MeshData data, MaterialData material) {
         JsonObject primitive = new JsonObject();
         primitive.add("attributes", attributes.computeIfAbsent(data, this::addAttributes));
         primitive.addProperty("indices", indices.computeIfAbsent(data, d -> file.addIndices(d.indices())));
-        primitive.addProperty("material", materials.add(content.material()));
+        primitive.addProperty("material", materials.add(material));
+        return primitive;
+    }
+
+    /** A glTF mesh of one primitive, which was made from {@code data}. */
+    int addMesh(String name, MeshData data, JsonObject primitive) {
         JsonArray primitives = new JsonArray();
         primitives.add(primitive);
         JsonObject mesh = new JsonObject();
@@ -129,6 +158,11 @@ public final class GltfModelExporter {
             Vector3f normal = new Vector3f(normals[from], normals[from + 1], normals[from + 2]);
             Vector3f tangent = new Vector3f(tangents[from], tangents[from + 1], tangents[from + 2]);
             Vector3f bitangent = new Vector3f(bitangents[from], bitangents[from + 1], bitangents[from + 2]);
+            if (tangent.dot(tangent) == 0.0f) {
+                // glTF wants unit tangents, also where the texture gives the mesh no direction
+                Vector3f axis = Math.abs(normal.x()) < 0.9f ? new Vector3f(1, 0, 0) : new Vector3f(0, 1, 0);
+                tangent = axis.cross(normal).normalize();
+            }
             result[to] = tangent.x();
             result[to + 1] = tangent.y();
             result[to + 2] = tangent.z();
