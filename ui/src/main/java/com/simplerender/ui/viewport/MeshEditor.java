@@ -2,8 +2,11 @@ package com.simplerender.ui.viewport;
 
 import com.simplerender.asset.MeshData;
 import com.simplerender.asset.Shape;
+import com.simplerender.asset.polygon.Bevel;
 import com.simplerender.asset.polygon.Edited;
 import com.simplerender.asset.polygon.Inset;
+import com.simplerender.asset.polygon.LoopCut;
+import com.simplerender.asset.polygon.MeshLoops;
 import com.simplerender.asset.polygon.MeshOperations;
 import com.simplerender.asset.polygon.MeshSelection;
 import com.simplerender.asset.polygon.MeshSelection.Kind;
@@ -21,6 +24,7 @@ import com.simplerender.scene.ViewMapping;
 import com.simplerender.ui.edit.Document;
 import com.simplerender.ui.widget.StatusBar;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -213,6 +217,42 @@ final class MeshEditor {
                 : add ? selection.with(elements) : new MeshSelection(selection.kind(), elements));
     }
 
+    /**
+     * Selects the loop through the edge at the mouse: edges or their vertices in line, or a row of faces.
+     * {@code add} keeps the rest.
+     */
+    void selectLoop(ViewMapping view, double x, double y, boolean add) {
+        OptionalInt edge = picker(view).at(Kind.EDGE, x, y);
+        if (edge.isEmpty()) {
+            click(view, x, y, add);
+            return;
+        }
+        Kind kind = selection.kind();
+        Set<Integer> loop = kind == Kind.FACE ? MeshLoops.faceLoop(mesh, edge.getAsInt())
+                : new MeshSelection(Kind.EDGE, MeshLoops.edgeLoop(mesh, edge.getAsInt())).to(
+                        kind == Kind.EDGE ? Kind.EDGE : Kind.VERTEX, mesh).elements();
+        select(add ? selection.with(loop) : new MeshSelection(kind, loop));
+    }
+
+    /** Adds everything that is connected with the part at the mouse. */
+    void selectLinked(ViewMapping view, double x, double y) {
+        if (lacksTool()) {
+            return;
+        }
+        Set<Integer> start = new HashSet<>();
+        picker(view).at(Kind.FACE, x, y)
+                .ifPresent(face -> start.add(mesh.faces().get(face).vertices()[0]));
+        if (start.isEmpty()) {
+            picker(view).at(Kind.VERTEX, x, y).ifPresent(start::add);
+        }
+        if (start.isEmpty()) {
+            status.show("Point at a part of the mesh to select all that is linked with it");
+            return;
+        }
+        Set<Integer> vertices = MeshLoops.linked(mesh, start.iterator().next());
+        select(selection.with(new MeshSelection(Kind.VERTEX, vertices).to(selection.kind(), mesh).elements()));
+    }
+
     private ElementPicker picker(ViewMapping view) {
         return new ElementPicker(view, document.objects(), object, mesh, isSpline(),
                 shape instanceof ModifiedMesh modified ? modified.reflections() : List.of());
@@ -264,12 +304,30 @@ final class MeshEditor {
         }
     }
 
-    /** Puts new points between the selected ones of a curve or patch. */
+    /** Puts new points between the selected ones of a curve or patch, or cuts faces of a mesh into smaller ones. */
     void subdivide() {
         if (shape instanceof Spline spline) {
             change("Subdivide", SplineOperations.subdivide(spline, selection),
                     "Select neighbouring points to put new ones between them");
+        } else {
+            change("Subdivide", MeshOperations.subdivide(mesh, selection), "Select faces to subdivide them");
         }
+    }
+
+    /** Makes one vertex of the selected ones. */
+    void merge() {
+        if (!lacksTool()) {
+            change("Merge", MeshOperations.mergeVertices(mesh, selection),
+                    "Select two or more vertices to merge them; at least one face has to stay");
+        }
+    }
+
+    /** Curves and patches do not have all the tools of meshes; says so. */
+    private boolean lacksTool() {
+        if (isSpline()) {
+            status.show("Curves and patches do not have this tool");
+        }
+        return isSpline();
     }
 
     /** Changes the shading of the selected faces, or without any, of all of them. */
@@ -339,6 +397,58 @@ final class MeshEditor {
             return Optional.empty();
         }
         return grab();
+    }
+
+    /** Copies the selected faces, which then have to be moved. */
+    Optional<MeshTarget> duplicate() {
+        if (lacksTool()) {
+            return Optional.empty();
+        }
+        SceneObject before = object;
+        Optional<Edited<PolygonMesh>> result = MeshOperations.duplicate(mesh, selection);
+        if (result.isEmpty()) {
+            status.show("Select faces to duplicate them");
+            return Optional.empty();
+        }
+        document.change(withShape(object, result.get()));
+        return Optional.of(target(before));
+    }
+
+    /** The selected edges, to bevel them by any width. */
+    Optional<MeshTarget> bevel() {
+        if (lacksTool()) {
+            return Optional.empty();
+        }
+        if (Bevel.of(mesh, selection).isEmpty()) {
+            status.show("Select edges between two faces to bevel them");
+            return Optional.empty();
+        }
+        return grab();
+    }
+
+    /**
+     * The edge at the mouse, or else the one selected edge, to cut across the faces from there.
+     *
+     * @param view where to look for the edge, or {@code null} if the mouse is not at one
+     */
+    Optional<MeshTarget> loopCut(ViewMapping view, double x, double y) {
+        if (lacksTool()) {
+            return Optional.empty();
+        }
+        OptionalInt edge = view == null ? OptionalInt.empty() : picker(view).at(Kind.EDGE, x, y);
+        Set<Integer> selected = selection.edges(mesh);
+        if (edge.isEmpty() && selected.size() == 1) {
+            edge = OptionalInt.of(selected.iterator().next());
+        }
+        if (edge.isEmpty() || LoopCut.of(mesh, edge.getAsInt()).isEmpty()) {
+            status.show("Point at an edge of a four-sided face, or select one, to cut a loop across it");
+            return Optional.empty();
+        }
+        SceneObject original = object;
+        Kind kind = selection.kind();
+        return Optional.of(new MeshTarget(original, shape, new MeshSelection(Kind.EDGE, Set.of(edge.getAsInt())),
+                cut -> withShape(original, kind != Kind.VERTEX ? cut
+                        : new Edited<>(cut.shape(), cut.selection().to(kind, (PolygonMesh) cut.shape())))));
     }
 
     /**

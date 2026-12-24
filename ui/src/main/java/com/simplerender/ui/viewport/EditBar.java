@@ -20,6 +20,10 @@ import javafx.scene.layout.VBox;
 
 /** The buttons in a corner of the picture during Edit Mode: what a click selects, and what can be done with it. */
 final class EditBar {
+    /** The tools that go on with the mouse, so the view starts them. */
+    record Starters(Runnable extrude, Runnable inset, Runnable bevel, Runnable loopCut, Runnable duplicate) {
+    }
+
     private final MeshEditor editor;
     private final Runnable focusView;
     private final Map<Kind, ToggleButton> kinds = new EnumMap<>(Kind.class);
@@ -27,30 +31,37 @@ final class EditBar {
     private final Label selected = new Label();
     private final VBox root = new VBox();
 
-    /**
-     * @param extrude   these two go on with the mouse, so the view starts them
-     * @param focusView gives the keys back to the view after a click on a button
-     */
-    EditBar(MeshEditor editor, Runnable extrude, Runnable inset, Runnable focusView) {
+    /** @param focusView gives the keys back to the view after a click on a button */
+    EditBar(MeshEditor editor, Starters starters, Runnable focusView) {
         this.editor = editor;
         this.focusView = focusView;
         BooleanSupplier isMesh = () -> !editor.isSpline();
         HBox select = row(only(isMesh, kind(Kind.VERTEX, "Vertices", "1")), only(isMesh, kind(Kind.EDGE, "Edges", "2")),
                 only(isMesh, kind(Kind.FACE, "Faces", "3")), selected);
-        HBox change = row(
-                button("Extrude", "Pull faces or edges out of a mesh, or make a curve or patch longer (E)", extrude),
-                only(isMesh, button("Inset", "Make smaller faces inside the selected ones (I)", inset)),
+        HBox shape = row(
+                button("Extrude", "Pull faces or edges out of a mesh, or make a curve or patch longer (E)",
+                        starters.extrude()),
+                only(isMesh, button("Inset", "Make smaller faces inside the selected ones (I)", starters.inset())),
+                only(isMesh, button("Bevel", "Cut off or round the selected edges (Ctrl+B)", starters.bevel())),
+                only(isMesh, button("Loop cut", "Cut new edges around a row of faces, from the selected edge "
+                        + "(Ctrl+R: from the edge at the mouse)", starters.loopCut())),
+                button("Subdivide", "Cut the selected faces into four, or put new points between the selected ones",
+                        editor::subdivide));
+        HBox parts = row(
+                only(isMesh, button("Duplicate", "Copy the selected faces and move the copy (Shift+D)",
+                        starters.duplicate())),
+                only(isMesh, button("Merge", "Make one vertex of the selected ones (M)", editor::merge)),
                 only(isMesh, button("Fill", "Close a hole with a face, or join faces into one (F)", editor::fill)),
-                only(editor::isSpline, button("Subdivide", "Put new points between the selected ones",
-                        editor::subdivide)),
                 only(editor::isCurve, button("Close", "Connect both ends of the curve, or take them apart again (F)",
                         editor::fill)),
-                button("Delete", "Delete what is selected (X)", editor::delete),
+                button("Delete", "Delete what is selected (X)", editor::delete));
+        HBox shading = row(
                 only(isMesh, button("Smooth", "Round off the edges in the shading, of the selected or of all faces",
                         () -> editor.shade(true))),
                 only(isMesh, button("Flat", "Show the edges in the shading, of the selected or of all faces",
                         () -> editor.shade(false))));
-        root.getChildren().addAll(select, change);
+        only(isMesh, shading);
+        root.getChildren().addAll(select, shape, parts, shading);
         root.getStyleClass().add("edit-bar");
         root.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
         // A click between the buttons must not select anything in the picture behind them.

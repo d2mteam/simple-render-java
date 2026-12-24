@@ -14,8 +14,9 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * The changes that can be made to a mesh in Edit Mode, except moving its vertices and {@link Inset}. Each one
- * returns the new mesh with what is selected afterwards, or nothing if it cannot be done with this selection.
+ * The changes that can be made to a mesh in Edit Mode, except moving its vertices, {@link Inset},
+ * {@link LoopCut} and {@link Bevel}. Each one returns the new mesh with what is selected afterwards, or nothing if
+ * it cannot be done with this selection.
  */
 public final class MeshOperations {
     /** Neighbouring walls look like one round wall if the angle between them is less than this, 40 degrees. */
@@ -292,6 +293,140 @@ public final class MeshOperations {
             sum = sum.add(place);
         }
         return places.isEmpty() ? sum : sum.scale(1.0f / places.size());
+    }
+
+    // ---- Subdivide, merge, duplicate --------------------------------------------------------
+
+    /**
+     * Cuts every selected face into four-sided ones around a new vertex in its middle. Neighbours share the vertices
+     * in the middle of the edges; a face that is not selected gets them as extra corners.
+     */
+    public static Optional<Edited<PolygonMesh>> subdivide(PolygonMesh mesh, MeshSelection selection) {
+        Set<Integer> selected = selection.faces(mesh);
+        if (selected.isEmpty()) {
+            return Optional.empty();
+        }
+        List<Vector3f> vertices = new ArrayList<>(mesh.vertices());
+        EdgeSplits splits = new EdgeSplits(mesh, vertices);
+        for (int edge : new MeshSelection(Kind.FACE, selected).edges(mesh)) {
+            splits.split(edge, mesh.edges().get(edge).a(), new float[] { 0.5f });
+        }
+        List<Face> faces = new ArrayList<>();
+        for (int f = 0; f < mesh.faces().size(); f++) {
+            faces.add(splits.expanded(f));
+        }
+        Set<Integer> pieces = new HashSet<>();
+        for (int f : selected) {
+            Face face = mesh.faces().get(f);
+            int n = face.size();
+            int middle = vertices.size();
+            vertices.add(average(Arrays.stream(face.vertices()).mapToObj(mesh.vertices()::get).toList()));
+            float[] middleUvs = averageUvs(face);
+            for (int i = 0; i < n; i++) {
+                int before = (i + n - 1) % n;
+                Face piece = new FaceBuilder(face)
+                        .corner(face.vertices()[i], i, face.sharp()[i])
+                        .between(splits.vertex(f, i, 0), i, (i + 1) % n, 0.5f, face.isFlat())
+                        .corner(middle, i, face.isFlat())
+                        .between(splits.vertex(f, before, 0), before, i, 0.5f, face.sharp()[before])
+                        .build();
+                if (middleUvs != null) {
+                    System.arraycopy(middleUvs, 0, piece.uvs(), 2 * Face.UV_SIZE, Face.UV_SIZE);
+                }
+                pieces.add(i == 0 ? f : faces.size());
+                if (i == 0) {
+                    faces.set(f, piece);
+                } else {
+                    faces.add(piece);
+                }
+            }
+        }
+        PolygonMesh result = new PolygonMesh(vertices, faces);
+        return Optional.of(new Edited<>(result, new MeshSelection(Kind.FACE, pieces).to(selection.kind(), result)));
+    }
+
+    private static float[] averageUvs(Face face) {
+        if (face.uvs() == null) {
+            return null;
+        }
+        float[] average = new float[Face.UV_SIZE];
+        for (int i = 0; i < face.uvs().length; i++) {
+            average[i % Face.UV_SIZE] += face.uvs()[i] / face.size();
+        }
+        return average;
+    }
+
+    /**
+     * Makes one vertex of the selected ones, in their middle. Faces that have fewer than three corners then are
+     * gone. The new vertex is selected.
+     */
+    public static Optional<Edited<PolygonMesh>> mergeVertices(PolygonMesh mesh, MeshSelection selection) {
+        Set<Integer> merged = selection.vertices(mesh);
+        if (merged.size() < 2) {
+            return Optional.empty();
+        }
+        int kept = merged.iterator().next();
+        List<Vector3f> vertices = new ArrayList<>(mesh.vertices());
+        vertices.set(kept, average(merged.stream().map(mesh.vertices()::get).toList()));
+        List<Face> faces = new ArrayList<>();
+        for (Face face : mesh.faces()) {
+            if (Arrays.stream(face.vertices()).noneMatch(merged::contains)) {
+                faces.add(face);
+                continue;
+            }
+            Face moved = face.withVertices(vertex -> merged.contains(vertex) ? kept : vertex);
+            List<Integer> corners = new ArrayList<>();
+            for (int i = 0; i < face.size(); i++) {
+                corners.add(i);
+            }
+            addLoops(faces, moved, corners);
+        }
+        if (faces.isEmpty()) {
+            return Optional.empty();
+        }
+        PolygonMesh result = withoutUnusedVertices(vertices, faces);
+        int number = result.vertices().indexOf(vertices.get(kept));
+        return Optional.of(new Edited<>(result,
+                new MeshSelection(Kind.VERTEX, number < 0 ? Set.of() : Set.of(number))));
+    }
+
+    /** Adds what is left of a face that may visit a vertex more than once: each loop with an area of its own. */
+    private static void addLoops(List<Face> faces, Face face, List<Integer> corners) {
+        for (int i = 0; i < corners.size(); i++) {
+            for (int j = i + 1; j < corners.size(); j++) {
+                if (face.vertices()[corners.get(i)] == face.vertices()[corners.get(j)]) {
+                    List<Integer> outside = new ArrayList<>(corners.subList(0, i));
+                    outside.addAll(corners.subList(j, corners.size()));
+                    addLoops(faces, face, new ArrayList<>(corners.subList(i, j)));
+                    addLoops(faces, face, outside);
+                    return;
+                }
+            }
+        }
+        if (corners.size() >= 3) {
+            FaceBuilder builder = new FaceBuilder(face);
+            corners.forEach(i -> builder.corner(face.vertices()[i], i, face.sharp()[i]));
+            faces.add(builder.build());
+        }
+    }
+
+    /** Copies the selected faces as a loose part. The copy is selected, to be moved away from the original. */
+    public static Optional<Edited<PolygonMesh>> duplicate(PolygonMesh mesh, MeshSelection selection) {
+        Set<Integer> selected = selection.faces(mesh);
+        if (selected.isEmpty()) {
+            return Optional.empty();
+        }
+        List<Vector3f> vertices = new ArrayList<>(mesh.vertices());
+        Map<Integer, Integer> copies =
+                copyVertices(vertices, new MeshSelection(Kind.FACE, selected).vertices(mesh));
+        List<Face> faces = new ArrayList<>(mesh.faces());
+        Set<Integer> added = new HashSet<>();
+        for (int f : selected.stream().sorted().toList()) {
+            added.add(faces.size());
+            faces.add(mesh.faces().get(f).withVertices(copies::get));
+        }
+        PolygonMesh result = new PolygonMesh(vertices, faces);
+        return Optional.of(new Edited<>(result, new MeshSelection(Kind.FACE, added).to(selection.kind(), result)));
     }
 
     // ---- Shading ----------------------------------------------------------------------------

@@ -12,15 +12,16 @@ import java.util.OptionalDouble;
 import javafx.scene.paint.Color;
 
 /**
- * A move, rotation, scaling or inset that is in progress, like G, R, S and I in Blender: the mouse sets the amount,
- * X Y Z limit it to a world axis, typed digits set it exactly.
+ * A move, rotation, scaling, inset, bevel or loop cut that is in progress, like G, R, S, I, Ctrl+B and Ctrl+R in
+ * Blender: the mouse sets the amount, typed digits set it exactly. X Y Z limit the first three to a world axis; the
+ * mouse wheel sets the segments of a bevel and the number of loop cuts.
  *
  * <p>Always computed from the {@link Target} as it was at the start, so going back and forth does not add up
  * rounding errors.
  */
 final class Transformation {
     enum Kind {
-        MOVE("Move"), ROTATE("Rotate"), SCALE("Scale"), INSET("Inset");
+        MOVE("Move"), ROTATE("Rotate"), SCALE("Scale"), INSET("Inset"), BEVEL("Bevel"), LOOP_CUT("Loop cut");
 
         private final String label;
 
@@ -73,10 +74,34 @@ final class Transformation {
         default float maxInset() {
             return 0.0f;
         }
+
+        /** Cuts off edges with strips of this width, rounded if there are several segments. */
+        default List<SceneObject> bevel(float width, int segments) {
+            return originals();
+        }
+
+        /** The widest bevel there can be: 0 for anything but edges of a mesh. */
+        default float maxBevel() {
+            return 0.0f;
+        }
+
+        /** Cuts loops of edges across faces; {@code slide} from -1 to 1 moves them along the crossed edges. */
+        default List<SceneObject> loopCut(int cuts, float slide) {
+            return originals();
+        }
+
+        /** The edge that a loop cut slides along, from one end to the other, through the centre. */
+        default Vector3f slideWay() {
+            return Vector3f.ZERO;
+        }
     }
 
     /** Scaling is measured from the centre, but not closer than this, or a tiny start distance would blow it up. */
     private static final double MIN_SCALE_DISTANCE = 30.0;
+    /** An edge that is seen nearly from its end slides as if it were this long on the screen, in pixels. */
+    private static final double MIN_SLIDE_LENGTH = 30.0;
+    private static final int MAX_SEGMENTS = 16;
+    private static final int MAX_CUTS = 32;
 
     private final Kind kind;
     private final Target target;
@@ -90,6 +115,8 @@ final class Transformation {
     private String typed = "";
     private double turned;      // degrees the mouse has gone around the centre on the screen
     private double lastAngle;
+    private int segments = 1;   // of a bevel
+    private int cuts = 1;       // of a loop cut
 
     /** @param axis the axis to begin with, or {@code null} */
     Transformation(Kind kind, Target target, Axis axis, ViewMapping view, double mouseX, double mouseY) {
@@ -128,9 +155,19 @@ final class Transformation {
 
     /** Pressing the key of the axis that is already set goes back to free movement. */
     void toggleAxis(Axis wanted) {
-        if (kind != Kind.INSET) {
+        if (kind == Kind.MOVE || kind == Kind.ROTATE || kind == Kind.SCALE) {
             axis = wanted.equals(axis) ? null : wanted;
         }
+    }
+
+    /** The mouse wheel turned by some notches. Returns whether that changes anything. */
+    boolean wheel(int notches) {
+        if (kind == Kind.BEVEL) {
+            segments = Math.clamp(segments + notches, 1, MAX_SEGMENTS);
+        } else if (kind == Kind.LOOP_CUT) {
+            cuts = Math.clamp(cuts + notches, 1, MAX_CUTS);
+        }
+        return kind == Kind.BEVEL || kind == Kind.LOOP_CUT;
     }
 
     /** Digits, a point or a minus sign: the exact amount. */
@@ -155,6 +192,8 @@ final class Transformation {
             case ROTATE -> target.rotated(Rotations.axisAngle(rotationAxis(), degrees()));
             case SCALE -> target.scaled(axis == null ? null : axis.direction(), (float) factor());
             case INSET -> target.inset((float) width());
+            case BEVEL -> target.bevel((float) bevelWidth(), segments);
+            case LOOP_CUT -> target.loopCut(cuts, (float) slide());
         };
     }
 
@@ -165,6 +204,8 @@ final class Transformation {
             case ROTATE -> degrees() == 0.0;
             case SCALE -> factor() == 1.0;
             case INSET -> width() == 0.0;
+            case BEVEL -> bevelWidth() == 0.0;
+            case LOOP_CUT -> false; // even in the middle, the cut is there
         };
     }
 
@@ -181,6 +222,10 @@ final class Transformation {
                     + NumberText.fixed(degrees(), 1) + "°" + typedText();
             case SCALE -> "Scale" + where + ": " + NumberText.fixed(factor(), 3) + "x" + typedText();
             case INSET -> "Inset: " + NumberText.fixed(width(), 3) + " m" + typedText();
+            case BEVEL -> "Bevel: " + NumberText.fixed(bevelWidth(), 3) + " m, " + segments
+                    + (segments == 1 ? " segment" : " segments") + typedText();
+            case LOOP_CUT -> "Loop cut: " + cuts + (cuts == 1 ? " cut" : " cuts") + ", slide "
+                    + NumberText.fixed(slide(), 2) + typedText();
         };
     }
 
@@ -240,6 +285,33 @@ final class Transformation {
         double pixels = pixelsFromCenter(startX, startY) - pixelsFromCenter(mouseX, mouseY);
         double wanted = exact.isPresent() ? exact.getAsDouble() : pixels * view.pixelSizeAt(center);
         return Math.clamp(wanted, 0.0, target.maxInset());
+    }
+
+    /** Going away from the centre with the mouse makes a bevel wider. */
+    private double bevelWidth() {
+        double pixels = pixelsFromCenter(mouseX, mouseY) - pixelsFromCenter(startX, startY);
+        double wanted = typedValue().orElse(pixels * view.pixelSizeAt(center));
+        return Math.clamp(wanted, 0.0, target.maxBevel());
+    }
+
+    /** The cuts follow the mouse along the edge. */
+    private double slide() {
+        OptionalDouble exact = typedValue();
+        if (exact.isPresent()) {
+            return Math.clamp(exact.getAsDouble(), -1.0, 1.0);
+        }
+        Vector3f half = target.slideWay().scale(0.5f);
+        Optional<ViewMapping.Point> from = view.project(center.subtract(half));
+        Optional<ViewMapping.Point> to = view.project(center.add(half));
+        if (from.isEmpty() || to.isEmpty()) {
+            return 0.0;
+        }
+        double x = to.get().x() - from.get().x();
+        double y = to.get().y() - from.get().y();
+        double length = Math.max(Math.hypot(x, y), MIN_SLIDE_LENGTH);
+        double moved = ((mouseX - startX) * x + (mouseY - startY) * y) / (length * length);
+        // A slide of 1 moves a cut by the distance between two cuts.
+        return Math.clamp(moved * (cuts + 1), -1.0, 1.0);
     }
 
     // ---- Helpers ----------------------------------------------------------------------------

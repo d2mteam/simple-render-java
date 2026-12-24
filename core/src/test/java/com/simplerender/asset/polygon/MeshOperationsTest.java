@@ -118,7 +118,7 @@ class MeshOperationsTest {
         return new MeshSelection(Kind.FACE, Set.of(faces));
     }
 
-    private static PolygonMesh moved(Edited<PolygonMesh> result, Vector3f way) {
+    static PolygonMesh moved(Edited<PolygonMesh> result, Vector3f way) {
         List<Vector3f> vertices = new ArrayList<>(result.shape().vertices());
         result.selection().vertices(result.shape()).forEach(v -> vertices.set(v, vertices.get(v).add(way)));
         return result.shape().withVertices(vertices);
@@ -128,12 +128,12 @@ class MeshOperationsTest {
         return PolygonMesh.of(new MeshData(mesh.positions(), mesh.normals(), mesh.texCoords0(), mesh.indices()));
     }
 
-    private static void assertSolid(double volume, PolygonMesh mesh) {
+    static void assertSolid(double volume, PolygonMesh mesh) {
         assertSolid(volume, mesh, 1e-4);
     }
 
     /** Every edge has two faces that run along it in opposite directions, and the faces enclose the volume. */
-    private static void assertSolid(double volume, PolygonMesh mesh, double tolerance) {
+    static void assertSolid(double volume, PolygonMesh mesh, double tolerance) {
         Set<List<Integer>> directions = new HashSet<>();
         for (Face face : mesh.faces()) {
             for (int i = 0; i < face.size(); i++) {
@@ -144,7 +144,7 @@ class MeshOperationsTest {
         assertEquals(volume, volume(mesh), tolerance);
     }
 
-    private static double volume(PolygonMesh mesh) {
+    static double volume(PolygonMesh mesh) {
         double sum = 0;
         PolygonMesh.Triangles triangles = mesh.triangles();
         for (int t = 0; t < triangles.faces().length; t++) {

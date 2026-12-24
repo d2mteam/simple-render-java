@@ -1,8 +1,11 @@
 package com.simplerender.ui.viewport;
 
 import com.simplerender.asset.Shape;
+import com.simplerender.asset.polygon.Bevel;
+import com.simplerender.asset.polygon.Edge;
 import com.simplerender.asset.polygon.Edited;
 import com.simplerender.asset.polygon.Inset;
+import com.simplerender.asset.polygon.LoopCut;
 import com.simplerender.asset.polygon.MeshOperations;
 import com.simplerender.asset.polygon.MeshSelection;
 import com.simplerender.asset.polygon.PolygonMesh;
@@ -25,7 +28,9 @@ final class MeshTarget implements Transformation.Target {
     private final float[] toWorld;
     private final float[] toLocal;
     private final Vector3f center;
-    private Inset inset; // made when it is first needed
+    private Inset inset; // made when it is first needed, like the two below
+    private Bevel bevel;
+    private LoopCut loopCut;
 
     /**
      * @param original  the object to go back to; for something that was just extruded, still without it
@@ -109,6 +114,40 @@ final class MeshTarget implements Transformation.Target {
             inset = Inset.of(mesh, selection).orElseThrow();
         }
         return inset;
+    }
+
+    @Override
+    public List<SceneObject> bevel(float width, int segments) {
+        return List.of(withShape.apply(bevel().at(width / Matrix4f.averageScale(toWorld), segments)));
+    }
+
+    /** Not all of it, as for an inset. */
+    @Override
+    public float maxBevel() {
+        return bevel().maxWidth() * Matrix4f.averageScale(toWorld) * 0.99f;
+    }
+
+    private Bevel bevel() {
+        if (bevel == null) {
+            bevel = Bevel.of(mesh, selection).orElseThrow();
+        }
+        return bevel;
+    }
+
+    /** For a loop cut, the one selected edge is where it starts. */
+    @Override
+    public List<SceneObject> loopCut(int cuts, float slide) {
+        if (loopCut == null) {
+            loopCut = LoopCut.of(mesh, selection.elements().iterator().next()).orElseThrow();
+        }
+        return List.of(withShape.apply(loopCut.at(cuts, slide)));
+    }
+
+    @Override
+    public Vector3f slideWay() {
+        Edge edge = mesh.edges().get(selection.elements().iterator().next());
+        return Matrix4f.transformDirection(toWorld,
+                mesh.vertices().get(edge.b()).subtract(mesh.vertices().get(edge.a())));
     }
 
     /** @param change gets the place of a vertex relative to the centre, in the world, and returns the new one */

@@ -48,15 +48,19 @@ public final class Viewport {
     private static final String HINTS_IDLE = "Click: select (Shift adds)   Right button + W A S D Q E: fly   "
             + "Middle button: orbit (Shift: pan)   G move   R rotate   S scale   Shift+D duplicate   "
             + "X delete   F frame   Tab: edit mesh";
-    private static final String HINTS_EDIT = "Click or drag: select (Shift adds, Ctrl+drag removes)   "
-            + "1 vertices   2 edges   3 faces   A all   G move   R rotate   S scale   E extrude   I inset   "
-            + "F fill   X delete   Tab: done";
+    private static final String HINTS_EDIT = "1 2 3: mode  A all  L linked  Alt+click: loop  G R S  "
+            + "E extrude  I inset  Ctrl+B bevel  Ctrl+R loop cut  Shift+D copy  M merge  F fill  X delete  Tab: done";
     private static final String HINTS_POINTS = "Click or drag: select (Shift adds, Ctrl+drag removes)   A all   "
             + "G move   R rotate   S scale   E or Ctrl+click: extend   F close   X delete   Tab: done";
     private static final String HINTS_FLYING = "W A S D: fly   E: up   Q: down   Release the right button to stop";
     private static final String HINTS_TRANSFORM = "Move the mouse   X Y Z: limit to an axis   Type a number for an "
             + "exact value   Click or Enter: accept   Right click or Esc: cancel";
     private static final String HINTS_INSET = "Move the mouse to the middle   Type a number for an exact value   "
+            + "Click or Enter: accept   Right click or Esc: cancel";
+
+    private static final String HINTS_BEVEL = "Move away from the middle: wider   Wheel: segments   "
+            + "Type the width   Click or Enter: accept   Right click or Esc: cancel";
+    private static final String HINTS_LOOP_CUT = "Move along the edge: slide   Wheel: cuts   Type the slide   "
             + "Click or Enter: accept   Right click or Esc: cancel";
 
     private final Document document;
@@ -74,6 +78,7 @@ public final class Viewport {
     private String transformationName;
     private boolean transformationShown;   // the scene has changed since the last frame came
     private boolean transformationWaiting; // the mouse has moved since then
+    private double wheelTurned;            // notches that have not reached the transformation yet
     private Point2D boxStart; // where the left button went down in Edit Mode; null if it is not held
     private double mouseX;
     private double mouseY;
@@ -83,7 +88,8 @@ public final class Viewport {
         this.scene = document.scene();
         this.status = status;
         editor = new MeshEditor(document, status);
-        editBar = new EditBar(editor, this::startExtrude, this::startInset, this::focusView);
+        editBar = new EditBar(editor, new EditBar.Starters(this::startExtrude, this::startInset, this::startBevel,
+                () -> startLoopCut(false), this::startMeshDuplicate), this::focusView);
         editor.addListener(this::editorChanged);
         StackPane.setAlignment(editBar.node(), Pos.TOP_LEFT);
         StackPane.setMargin(editBar.node(), new Insets(8));
@@ -98,6 +104,8 @@ public final class Viewport {
         root.addEventHandler(ScrollEvent.SCROLL, event -> {
             if (transformation == null) {
                 navigation.zoom(event.getDeltaY() / WHEEL_STEP);
+            } else {
+                turnWheel(event.getDeltaY() / WHEEL_STEP);
             }
         });
         showHints();
@@ -257,8 +265,11 @@ public final class Viewport {
 
     /** Keys during Edit Mode. Returns whether the key was used. */
     public boolean editKey(KeyEvent event) {
-        if (event.isShortcutDown() || event.isAltDown() || event.isShiftDown()) {
+        if (event.isAltDown()) {
             return false;
+        }
+        if (event.isShortcutDown() || event.isShiftDown()) {
+            return editKeyWithModifier(event);
         }
         switch (event.getCode()) {
             case TAB -> toggleEditing();
@@ -273,11 +284,52 @@ public final class Viewport {
             case I -> startInset();
             case F -> editor.fill();
             case X, DELETE -> editor.delete();
+            case M -> editor.merge();
+            case L -> {
+                if (camera != null) {
+                    editor.selectLinked(mapping(), mouseX, mouseY);
+                }
+            }
             default -> {
                 return false;
             }
         }
         return true;
+    }
+
+    /** Ctrl+B, Ctrl+R and Shift+D; other keys with Ctrl or Shift are not Edit Mode's. */
+    private boolean editKeyWithModifier(KeyEvent event) {
+        KeyCode key = event.getCode();
+        if (event.isShortcutDown() && !event.isShiftDown() && key == KeyCode.B) {
+            startBevel();
+        } else if (event.isShortcutDown() && !event.isShiftDown() && key == KeyCode.R) {
+            startLoopCut(true);
+        } else if (event.isShiftDown() && !event.isShortcutDown() && key == KeyCode.D) {
+            startMeshDuplicate();
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    private void startBevel() {
+        if (canStart()) {
+            editor.bevel().ifPresent(target -> start(Transformation.Kind.BEVEL, "Bevel", target, null));
+        }
+    }
+
+    /** @param atMouse whether the edge under the mouse counts; not after a click on the button */
+    private void startLoopCut(boolean atMouse) {
+        if (canStart()) {
+            editor.loopCut(atMouse ? mapping() : null, mouseX, mouseY)
+                    .ifPresent(target -> start(Transformation.Kind.LOOP_CUT, "Loop cut", target, null));
+        }
+    }
+
+    private void startMeshDuplicate() {
+        if (canStart()) {
+            editor.duplicate().ifPresent(target -> start(Transformation.Kind.MOVE, "Duplicate", target, null));
+        }
     }
 
     private void startExtrude() {
@@ -321,6 +373,8 @@ public final class Viewport {
                     event.isShortcutDown());
         } else if (event.isShortcutDown()) {
             extrudeToMouse();
+        } else if ((event.isAltDown() || event.getClickCount() == 2) && !editor.isSpline()) {
+            editor.selectLoop(mapping(), mouseX, mouseY, event.isShiftDown());
         } else {
             editor.click(mapping(), mouseX, mouseY, event.isShiftDown());
         }
@@ -349,8 +403,24 @@ public final class Viewport {
         transformation = new Transformation(kind, target, axis, mapping(), mouseX, mouseY);
         transformationName = name;
         editBar.node().setMouseTransparent(true); // a click on it accepts, as everywhere
-        status.showHints(kind == Transformation.Kind.INSET ? HINTS_INSET : HINTS_TRANSFORM);
+        wheelTurned = 0.0;
+        status.showHints(switch (kind) {
+            case INSET -> HINTS_INSET;
+            case BEVEL -> HINTS_BEVEL;
+            case LOOP_CUT -> HINTS_LOOP_CUT;
+            case MOVE, ROTATE, SCALE -> HINTS_TRANSFORM;
+        });
         updateTransformation();
+    }
+
+    /** A touchpad turns the wheel in small parts of a notch, which add up. */
+    private void turnWheel(double notches) {
+        wheelTurned += notches;
+        int whole = (int) wheelTurned;
+        wheelTurned -= whole;
+        if (whole != 0 && transformation.wheel(whole)) {
+            updateWhenShown();
+        }
     }
 
     private void toggleAxis(Transformation.Axis axis) {
@@ -454,6 +524,10 @@ public final class Viewport {
     /** At most once per frame: the mouse may report more often, and changing a large mesh takes a while. */
     private void updateTransformationFromMouse() {
         transformation.mouseTo(mouseX, mouseY);
+        updateWhenShown();
+    }
+
+    private void updateWhenShown() {
         if (transformationShown) {
             transformationWaiting = true;
         } else {

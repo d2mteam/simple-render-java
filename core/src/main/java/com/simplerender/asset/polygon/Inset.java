@@ -103,25 +103,34 @@ public final class Inset {
         if (face.uvs() == null) {
             return null;
         }
+        Vector3f[] gradients = uvGradients(mesh, face);
+        float[] uvs = face.uvs().clone();
+        for (int i = 0; i < face.size(); i++) {
+            Vector3f way = inwards.get(face.vertices()[i]);
+            for (int channel = 0; way != null && channel < Face.UV_SIZE; channel++) {
+                uvs[i * Face.UV_SIZE + channel] += gradients[channel].dot(way) * width;
+            }
+        }
+        return uvs;
+    }
+
+    /**
+     * For each of the UV numbers of a face, the direction on it in which the number grows, as long as it grows on one
+     * unit of length.
+     */
+    static Vector3f[] uvGradients(PolygonMesh mesh, Face face) {
         Vector3f area = mesh.area(face);
         Vector3f normal = area.normalize();
-        float[] uvs = face.uvs().clone();
+        Vector3f[] gradients = new Vector3f[Face.UV_SIZE];
         int n = face.size();
         for (int channel = 0; channel < Face.UV_SIZE; channel++) {
-            // The direction in which this number grows, times how much it grows on one unit of length.
             Vector3f gradient = Vector3f.ZERO;
             for (int i = 0; i < n; i++) {
                 Vector3f across = mesh.corner(face, (i + n - 1) % n).subtract(mesh.corner(face, (i + 1) % n));
                 gradient = gradient.add(normal.cross(across).scale(face.uvs()[i * Face.UV_SIZE + channel]));
             }
-            gradient = gradient.scale(0.5f / Math.max(area.length(), 1e-12f));
-            for (int i = 0; i < n; i++) {
-                Vector3f way = inwards.get(face.vertices()[i]);
-                if (way != null) {
-                    uvs[i * Face.UV_SIZE + channel] += gradient.dot(way) * width;
-                }
-            }
+            gradients[channel] = gradient.scale(0.5f / Math.max(area.length(), 1e-12f));
         }
-        return uvs;
+        return gradients;
     }
 }
