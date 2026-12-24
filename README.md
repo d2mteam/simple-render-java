@@ -24,7 +24,8 @@ Mục tiêu của project: **đơn giản, dễ đọc, kiến trúc rõ ràng**
 - **Hậu kỳ:** HDR, tone mapping (ACES, AgX, Reinhard), bloom, SSAO, FXAA, depth of field, motion blur.
 - **Xuất ảnh** PNG tới gấp đôi 4K, vẽ như trong viewport hoặc bằng path tracing (bóng đổ, phản chiếu, khúc xạ và ánh sáng
   gián tiếp đều đúng).
-- **Editor:** object xếp thành cây cha – con, bảng thuộc tính, click để chọn, phím G / R / S, undo / redo.
+- **Editor:** object xếp thành cây cha – con, bảng thuộc tính, click để chọn, undo / redo. Di chuyển, xoay, co giãn bằng
+  tay cầm quanh vùng chọn (gizmo) hoặc bằng phím G / R / S.
 - **Chế độ xem** như *viewport shading* của Blender: khung dây, khối trơn không texture, vật liệu dưới ánh sáng studio,
   ảnh hoàn chỉnh, và màu theo normal.
 - **File dự án** (`.srp`): lưu toàn bộ scene để mở lại và làm tiếp. Đóng editor khi chưa lưu thì được hỏi; chương trình
@@ -88,15 +89,16 @@ Nếu một model rất lớn báo thiếu bộ nhớ thì nâng mức đó lên
 | Thao tác | Phím / chuột |
 | --- | --- |
 | Chọn object | Click trái; Shift + click để chọn thêm; click chỗ trống để bỏ chọn |
-| Di chuyển / xoay / co giãn | **G** / **R** / **S**, rê chuột; **X Y Z** khoá theo trục; gõ số để nhập giá trị; click trái hoặc Enter để xác nhận, click phải hoặc Esc để huỷ |
+| Di chuyển / xoay / co giãn | Kéo [tay cầm](#tay-cầm-và-quả-cầu-trục) quanh vùng chọn; hoặc **G** / **R** / **S**, rê chuột; **X Y Z** khoá theo trục; gõ số để nhập giá trị; click trái hoặc Enter để xác nhận, click phải hoặc Esc để huỷ |
 | Nhân bản / xoá | Shift + D / Del hoặc X |
 | Undo / redo | Ctrl + Z / Ctrl + Shift + Z hoặc Ctrl + Y |
 | Chạy / dừng animation | Space (xem [Animation](#animation)) |
 | Dự án mới / mở / lưu / lưu thành file khác | Ctrl + N / Ctrl + O / Ctrl + S / Ctrl + Shift + S (xem [Lưu dự án](#lưu-dự-án)) |
 | Nhìn quanh và bay | Giữ chuột phải, rê chuột; trong lúc giữ: **W A S D** để đi, **E / Q** để lên / xuống |
 | Tiến / lùi | Lăn chuột |
-| Xoay quanh / kéo ngang | Kéo chuột giữa / Shift + kéo chuột giữa |
+| Xoay quanh / kéo ngang | Kéo chuột giữa / Shift + kéo chuột giữa; hoặc làm vậy bằng chuột trái trên quả cầu trục |
 | Nhìn vào vùng chọn | **F** |
+| Nhìn thẳng theo một trục | Click vào đầu trục đó trên quả cầu trục |
 | Đổi chế độ xem | **Z**, hoặc hàng nút ở góc khung nhìn (xem [Chế độ xem](#chế-độ-xem)) |
 | Sửa hình của mesh, hoặc dựng bộ xương đang chọn | **Tab** (xem [Edit Mode](#edit-mode) và [Xương](#xương-dựng-và-tạo-dáng)) |
 | Tạo dáng cho bộ xương | Ctrl + Tab |
@@ -107,6 +109,25 @@ nằm ở các tab *Object*, *World*, *Render* bên phải.
 Để dùng vật liệu mẫu: chọn một mesh, rồi ở tab *Object*, dòng *Preset*, bấm **Choose…** và chọn trong nhóm *Plastic*,
 *Metal*, *Fabric* hay *Other*. Mẫu thay toàn bộ vật liệu cũ (Ctrl + Z để lấy lại); sau đó mọi giá trị và texture đều chỉnh
 tiếp được.
+
+### Tay cầm và quả cầu trục
+
+Quanh vùng chọn luôn có tay cầm để kéo bằng chuột trái: cho object, cho đỉnh, cạnh, mặt trong Edit Mode, và cho xương.
+Đỏ là trục X, xanh lá là Y, xanh dương là Z.
+
+| Tay cầm | Kéo để |
+| --- | --- |
+| Vòng màu / vòng trắng bên ngoài | Xoay quanh trục đó / xoay quanh hướng nhìn |
+| Mũi tên / vòng tròn nhỏ ở giữa | Di chuyển theo trục đó / di chuyển tự do |
+| Hộp vuông | Co giãn theo trục đó. Muốn co giãn đều thì bấm **S**, hoặc tắt *Rotate* rồi kéo vòng trắng |
+
+Thả chuột để xác nhận, Esc hoặc click phải để huỷ; trong lúc kéo vẫn gõ số và đổi trục bằng **X Y Z** được. Dòng
+*Handles* ở góc khung nhìn bật tắt từng loại. Tay cầm không cản việc chọn: click mà không kéo thì chọn thứ nằm sau nó,
+và khi giữ Shift, Ctrl hoặc Alt thì tay cầm coi như không có.
+
+Quả cầu trục ở góc trên bên phải khung nhìn cho biết đang nhìn từ phía nào. Kéo nó để xoay quanh vùng chọn (tiện khi
+dùng touchpad, không có chuột giữa), click vào một đầu trục để nhìn thẳng từ phía đó, click lần nữa để nhìn từ phía đối
+diện.
 
 ### Chế độ xem
 
@@ -180,7 +201,7 @@ xoay camera ra đó, hoặc bấm **Z** và chọn *Wireframe*.
 | --- | --- |
 | Chọn theo đỉnh / cạnh / mặt | **1** / **2** / **3** |
 | Chọn | Click trái; Shift + click để chọn thêm / bỏ chọn; kéo để chọn theo khung (Shift: chọn thêm, Ctrl: bỏ bớt); **A** chọn hoặc bỏ chọn tất cả |
-| Di chuyển / xoay / co giãn | **G** / **R** / **S**, giống như với object |
+| Di chuyển / xoay / co giãn | Tay cầm, hoặc **G** / **R** / **S**, giống như với object |
 | Extrude: kéo mặt hoặc cạnh ra khỏi khối | **E**; mặt đi theo hướng nó nhìn về, bấm **X Y Z** để đổi hướng. Ctrl + click: extrude thẳng tới chỗ chuột |
 | Inset: tạo mặt nhỏ hơn bên trong mặt đang chọn | **I**, rê chuột về phía giữa |
 | Bevel: vát hoặc bo tròn các cạnh đang chọn (hoặc các cạnh của mặt đang chọn) | Ctrl + **B**, rê chuột ra xa để vát rộng hơn; lăn chuột để chọn số đoạn (1 = vát phẳng, nhiều hơn = tròn hơn) |
@@ -283,7 +304,7 @@ Tạo dáng (Ctrl + **Tab**, Pose Mode):
 
 | Thao tác | Phím / chuột |
 | --- | --- |
-| Xoay / co giãn xương | **R** / **S**; các xương bám vào nó đi theo |
+| Xoay / co giãn xương | Tay cầm, hoặc **R** / **S**; các xương bám vào nó đi theo |
 | Kéo xương | **G**: xương nối liền với xương phía trước thì quay về phía chuột, xương rời thì di chuyển |
 | Trả về lúc đầu | Alt + **R** / Alt + **G** / Alt + **S** bỏ phần xoay / di chuyển / co giãn của các xương đang chọn (không chọn gì là tất cả); nút **Clear pose** bỏ cả ba |
 

@@ -61,6 +61,9 @@ interface PartTools {
     /** What is selected, to transform it; nothing if nothing is, which the user is told. */
     Optional<? extends Transformation.Target> grab(Transformation.Kind kind);
 
+    /** The middle of what is selected, in the world; nothing if nothing is. Asked for every frame. */
+    Optional<Vector3f> pivot();
+
     /** The middle of what is selected, or of the whole object, in the world. */
     Vector3f center();
 }

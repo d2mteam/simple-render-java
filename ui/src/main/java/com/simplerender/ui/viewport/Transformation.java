@@ -115,6 +115,7 @@ final class Transformation {
     private String typed = "";
     private double turned;      // degrees the mouse has gone around the centre on the screen
     private double lastAngle;
+    private Dial dial;          // the ring that the mouse holds, or null
     private int segments = 1;   // of a bevel
     private int cuts = 1;       // of a loop cut
 
@@ -132,8 +133,18 @@ final class Transformation {
         this.lastAngle = screenAngle(mouseX, mouseY);
     }
 
+    /** The mouse holds the ring of the axis, which has this radius in pixels, and turns it. */
+    void holdRing(double radius) {
+        dial = new Dial(view, center, axis.direction(), radius, mouseX, mouseY);
+    }
+
     Vector3f center() {
         return center;
+    }
+
+    /** How far the centre has moved. */
+    Vector3f shift() {
+        return kind == Kind.MOVE ? delta() : Vector3f.ZERO;
     }
 
     Optional<Axis> axis() {
@@ -151,12 +162,16 @@ final class Transformation {
         // The short way round, so that crossing 180 degrees is smooth.
         turned += Math.IEEEremainder(angle - lastAngle, 360.0);
         lastAngle = angle;
+        if (dial != null) {
+            dial.turnTo(x, y);
+        }
     }
 
     /** Pressing the key of the axis that is already set goes back to free movement. */
     void toggleAxis(Axis wanted) {
         if (kind == Kind.MOVE || kind == Kind.ROTATE || kind == Kind.SCALE) {
             axis = wanted.equals(axis) ? null : wanted;
+            dial = null; // it was the ring of the old one
         }
     }
 
@@ -264,6 +279,9 @@ final class Transformation {
         OptionalDouble exact = typedValue();
         if (exact.isPresent()) {
             return exact.getAsDouble();
+        }
+        if (dial != null) {
+            return dial.degrees();
         }
         // Counter-clockwise on the screen turns counter-clockwise around an axis that points at the viewer.
         boolean towardsViewer = rotationAxis().dot(view.camera().forward()) <= 0.0f;

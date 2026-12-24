@@ -252,6 +252,15 @@ final class BoneEditor {
                 : joints.size() + " of " + armature.joints().size() + " joints";
     }
 
+    /** The middle of what is selected, in the world; nothing if nothing is. */
+    Optional<Vector3f> pivot() {
+        return nothingSelected() ? Optional.empty() : Optional.of(center());
+    }
+
+    private boolean nothingSelected() {
+        return mode == EditorMode.POSE ? bones.isEmpty() : joints.isEmpty();
+    }
+
     /** The middle of what is selected, in the world, or of all. */
     Vector3f center() {
         if (mode == EditorMode.POSE) {
@@ -325,7 +334,7 @@ final class BoneEditor {
 
     /** What is selected, to move, rotate or scale it. */
     Optional<Transformation.Target> grab(Transformation.Kind kind) {
-        if (mode == EditorMode.POSE ? bones.isEmpty() : joints.isEmpty()) {
+        if (nothingSelected()) {
             status.show(mode == EditorMode.POSE ? "No bones are selected" : "No joints are selected");
             return Optional.empty();
         }

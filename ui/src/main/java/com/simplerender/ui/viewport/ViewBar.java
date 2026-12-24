@@ -1,18 +1,24 @@
 package com.simplerender.ui.viewport;
 
 import com.simplerender.scene.ViewMode;
+import com.simplerender.ui.viewport.Transformation.Kind;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
+import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.ContextMenu;
+import javafx.scene.control.Label;
 import javafx.scene.control.RadioMenuItem;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.layout.HBox;
 
-/** The buttons for how the scene is shown. */
+/** The buttons for how the scene is shown: the view mode, and which handles there are around the selection. */
 final class ViewBar extends CornerBar {
     private final Map<ViewMode, ToggleButton> modes = new EnumMap<>(ViewMode.class);
+    private final Map<Kind, ToggleButton> handles = new EnumMap<>(Kind.class);
     private final Consumer<ViewMode> onMode;
     private ViewMode mode;
 
@@ -31,11 +37,27 @@ final class ViewBar extends CornerBar {
             modes.put(each, button);
             modeRow.getChildren().add(button);
         }
+        HBox handleRow = row(new Label("Handles"), handle(Kind.MOVE, "Arrows to move the selection (G)"),
+                handle(Kind.ROTATE, "Rings to rotate the selection (R)"),
+                handle(Kind.SCALE, "Boxes to scale the selection along an axis (S: evenly)"));
+        handleRow.setAlignment(Pos.CENTER_RIGHT);
         addRow(modeRow);
+        addRow(handleRow);
     }
 
     ViewMode mode() {
         return mode;
+    }
+
+    /** What the handles around the selection are for. */
+    Set<Kind> handles() {
+        Set<Kind> shown = EnumSet.noneOf(Kind.class);
+        handles.forEach((kind, button) -> {
+            if (button.isSelected()) {
+                shown.add(kind);
+            }
+        });
+        return shown;
     }
 
     private void show(ViewMode wanted) {
@@ -56,6 +78,13 @@ final class ViewBar extends CornerBar {
             menu.getItems().add(item);
         }
         menu.show(owner, screenX, screenY);
+    }
+
+    private Node handle(Kind kind, String help) {
+        ToggleButton button = prepare(new ToggleButton(kind.label()), help, () -> { });
+        button.setSelected(true);
+        handles.put(kind, button);
+        return button;
     }
 
     private static String name(ViewMode mode) {

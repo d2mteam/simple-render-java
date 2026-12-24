@@ -61,6 +61,14 @@ public final class Camera {
                 .subtract(after.forward().scale(offset.dot(before.forward())));
     }
 
+    /** Swings around the pivot until it looks from the side that a unit vector points to. */
+    public void viewFrom(Vector3f side) {
+        // Straight from above or below, the picture is turned like a map with -Z as north.
+        boolean vertical = Math.abs(side.y()) > 0.999f;
+        double yaw = vertical ? -90.0 : Math.toDegrees(Math.atan2(-side.z(), -side.x()));
+        orbit((float) yaw - yawDegrees, (float) -Math.toDegrees(Math.asin(side.y())) - pitchDegrees);
+    }
+
     /**
      * Shifts the camera sideways, up or down. The unit is the height of what is visible at the
      * pivot's distance, so things there follow the mouse exactly.

@@ -247,6 +247,11 @@ public final class Scene {
         camera.frame(area, aspectRatio);
     }
 
+    /** See {@link Camera#viewFrom}. */
+    public synchronized void viewFrom(Vector3f side) {
+        camera.viewFrom(side);
+    }
+
     /** Sets the point that the camera orbits around. */
     public synchronized void setCameraPivot(Vector3f pivot) {
         camera.setPivot(pivot);

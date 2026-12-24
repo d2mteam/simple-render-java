@@ -59,6 +59,7 @@ final class MeshEditor {
     private Shape shape;
     private PolygonMesh mesh; // the parts of the shape that can be selected, see Shape.cage
     private MeshSelection selection = MeshSelection.none(Kind.VERTEX);
+    private Vector3f pivot; // null until it is needed
 
     /** @param seesThrough whether surfaces hide nothing in the picture, see {@link PartTools.View} */
     MeshEditor(Document document, StatusBar status, BooleanSupplier seesThrough) {
@@ -189,6 +190,7 @@ final class MeshEditor {
     }
 
     private void refresh() {
+        pivot = null;
         document.scene().setAtRest(object.id()); // it has its own shape, which bones may bend
         document.scene().setEditOverlay(new EditOverlay(mesh, selection, isSpline(), placed.modelMatrix()));
         listeners.forEach(Runnable::run);
@@ -282,6 +284,17 @@ final class MeshEditor {
         selection = wanted;
         versions.put(meshOf(object), new Edited<>(shape, selection));
         refresh();
+    }
+
+    /** The middle of what is selected, in the world; nothing if nothing is. */
+    Optional<Vector3f> pivot() {
+        if (selection.isEmpty()) {
+            return Optional.empty();
+        }
+        if (pivot == null) {
+            pivot = center();
+        }
+        return Optional.of(pivot);
     }
 
     /** The middle of what is selected, in the world, or of the whole mesh. */

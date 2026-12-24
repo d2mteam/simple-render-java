@@ -418,12 +418,18 @@ hình thì cần hình dạng thật, đó là `PolygonMesh` (package `asset.pol
 | `ui/viewport/MeshEditor` | Trạng thái của Edit Mode: đang sửa object nào, chọn phần nào |
 | `ui/viewport/MeshTools` | Phím, click và nút của Edit Mode; `MeshEditor` làm phần việc còn lại |
 | `ui/viewport/Transformation` | Một lần G, R, S, inset, bevel hoặc loop cut đang diễn ra, trên một `Target`: cả object (`ObjectTarget`), một phần của mesh (`MeshTarget`), khớp (`JointTarget`) hoặc xương (`PoseTarget`) |
+| `ui/viewport/Gizmo`, `Dial` | Tay cầm quanh vùng chọn: vẽ và tìm cái ở dưới chuột; góc của vòng xoay đang được kéo |
 
 - **Undo:** mỗi bước sửa thay object bằng bản có `MeshData` mới, nên `Document` không cần biết gì về Edit Mode. `MeshEditor`
   đi theo `Document` và nhớ vùng chọn của từng `MeshData`, nhờ vậy undo trả lại cả vùng chọn. Mỗi bước giữ một mesh cũ,
   nên `Document` quên các bước cũ nhất khi chúng chiếm quá một phần tư heap.
 - **Chỉ chọn được thứ nhìn thấy:** `ElementPicker` tự vẽ vùng quanh chuột (hoặc khung chọn) thành một ảnh độ sâu nhỏ trên
   CPU, nên có kết quả ngay mà không phải chờ render thread. Vật liệu `BLEND` không che gì cả.
+- **Tay cầm:** `Gizmo` được dựng lại cho mỗi frame, quanh tâm vùng chọn (`PartTools.pivot`, hoặc tâm của các object),
+  với cùng kích thước trên màn hình ở mọi khoảng cách. Vẽ và tìm dùng chung một danh sách đường, nên thấy ở đâu thì nắm
+  được ở đó. Kéo một tay cầm là bắt đầu một `Transformation` có sẵn trục, nên mọi phím trong lúc rê chuột vẫn dùng
+  được. Vòng xoay thì cần thêm `Dial`: tia nhìn qua chuột cắt mặt phẳng của vòng ở đâu thì góc xoay theo tới đó, nên
+  chỗ đang nắm luôn nằm dưới chuột. Khi vòng gần như chỉ còn là một đường thẳng, nó lăn dọc theo đường đó như bánh xe.
 - **Overlay:** vẽ sau hậu kỳ để bloom, DOF hay tone mapping không làm đổi màu nó. Shader so khoảng cách với depth của
   scene để bỏ những gì bị che. Vị trí các đỉnh nằm trong một buffer texture (`BufferTexture`), còn cạnh, điểm và mặt chỉ
   có số của đỉnh, nên trong lúc rê chuột chỉ phải gửi lại vị trí. Cạnh ngắn hơn 10 pixel là đường một pixel chứ không
@@ -514,7 +520,7 @@ G / R / S), và hỏi `EditorMode` là OBJECT, EDIT hay POSE. `MeshTools` và `B
 
 - `./gradlew test`: một số test nhỏ cho phần dễ sai: phép tính ma trận và góc xoay, cây object, picking, undo, mô phỏng
   hạt, các phép sửa mesh và xương, nội suy đường cong và mảng, animation, đọc file `.hdr`, importer OBJ và glTF, ghi GLB
-  và file dự án rồi đọc lại, tự động lưu, graph node và việc sửa graph trong editor. Ngoài ra có vài test
+  và file dự án rồi đọc lại, tự động lưu, tay cầm, graph node và việc sửa graph trong editor. Ngoài ra có vài test
   render thật (dùng `TestRenderer`), lưu ảnh vào `render/build/renders/`; `ViewModesTest` vẽ một khối hộp trong cảnh tối
   ở cả năm chế độ xem; `NodeMaterialsTest` kiểm tra vật liệu sau *Use Nodes* cho ảnh giống vật liệu thường (sai khác
   trung bình dưới 1/255); `MaterialPresetsTest` vẽ mọi vật liệu mẫu (`material-presets.png`) và kiểm tra rằng trong một

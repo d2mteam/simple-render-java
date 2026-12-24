@@ -21,11 +21,14 @@ record ObjectTarget(List<Item> items, Vector3f center) implements Transformation
     static ObjectTarget of(SceneTree tree, List<SceneObject> objects) {
         List<Item> items = tree.topmost(objects).stream().map(object ->
                 new Item(object, WorldTransform.of(object.transform(), tree.world(object.parent())))).toList();
-        Vector3f sum = Vector3f.ZERO;
-        for (Item item : items) {
-            sum = sum.add(item.place().position());
-        }
-        return new ObjectTarget(items, sum.scale(1.0f / items.size()));
+        return new ObjectTarget(items, center(tree, objects));
+    }
+
+    /** The middle between some objects. Those that belong to others among them do not count. */
+    static Vector3f center(SceneTree tree, List<SceneObject> objects) {
+        List<SceneObject> topmost = tree.topmost(objects);
+        return topmost.stream().map(object -> tree.place(object).position()).reduce(Vector3f.ZERO, Vector3f::add)
+                .scale(1.0f / topmost.size());
     }
 
     @Override

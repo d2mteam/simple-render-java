@@ -72,6 +72,11 @@ final class BoneTools implements PartTools {
     }
 
     @Override
+    public Optional<Vector3f> pivot() {
+        return editor.pivot();
+    }
+
+    @Override
     public Vector3f center() {
         return editor.center();
     }

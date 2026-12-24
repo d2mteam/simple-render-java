@@ -1,6 +1,7 @@
 package com.simplerender.ui.viewport;
 
 import com.simplerender.math.Ray;
+import com.simplerender.math.Vector3f;
 import com.simplerender.scene.BoundingSphere;
 import com.simplerender.scene.CameraSnapshot;
 import com.simplerender.scene.InputState;
@@ -28,6 +29,8 @@ import javafx.geometry.Point2D;
 import javafx.geometry.Pos;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Cursor;
+import javafx.scene.Node;
+import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
@@ -35,11 +38,13 @@ import javafx.scene.input.MouseEvent;
 import javafx.scene.input.ScrollEvent;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
 
 /**
  * The picture of the scene with everything you can do to it: click to select, fly and orbit, and
- * move, rotate or scale the selection with the keyboard. In Edit Mode and Pose Mode, the selection is a part of a
- * mesh or some bones instead of objects; what is special about that is in the {@link PartTools}.
+ * move, rotate or scale the selection with keys or by the handles around it, see {@link Gizmo}. In Edit Mode and
+ * Pose Mode, the selection is a part of a mesh or some bones instead of objects; what is special about that is in the
+ * {@link PartTools}.
  *
  * <p>Mouse and keys are handled on the JavaFX thread. Camera movement is passed on to the engine
  * with {@link #pollInput}; everything else changes the {@link Document}.
@@ -48,12 +53,15 @@ public final class Viewport {
     private static final double WHEEL_STEP = 40.0; // scroll units per mouse wheel notch
     private static final double CLICK_RADIUS = 14.0; // pixels around an icon that count as hitting it
     private static final double BOX_START = 5.0; // pixels the mouse has to be dragged to select with a rectangle
+    private static final double DRAG_START = 3.0; // the same for a handle: less is a click on what is behind it
     private static final String HINTS_IDLE = "Click: select (Shift adds)   Right button + W A S D Q E: fly   "
             + "Middle button: orbit (Shift: pan)   G move   R rotate   S scale   Shift+D duplicate   "
             + "X delete   F frame   Z view mode   Tab: edit";
     private static final String HINTS_FLYING = "W A S D: fly   E: up   Q: down   Release the right button to stop";
     private static final String HINTS_TRANSFORM = "Move the mouse   X Y Z: limit to an axis   Type a number for an "
             + "exact value   Click or Enter: accept   Right click or Esc: cancel";
+    private static final String HINTS_HANDLE = "Drag   X Y Z: another axis   Type a number for an exact value   "
+            + "Let go or Enter: accept   Right click or Esc: cancel";
     private static final String HINTS_INSET = "Move the mouse to the middle   Type a number for an exact value   "
             + "Click or Enter: accept   Right click or Esc: cancel";
 
@@ -72,6 +80,7 @@ public final class Viewport {
     private final BoneTools boneTools;
     private final ReadOnlyObjectWrapper<EditorMode> mode = new ReadOnlyObjectWrapper<>(EditorMode.OBJECT);
     private final ViewBar viewBar;
+    private final ViewBall viewBall = new ViewBall(new BallNavigation());
     private final Overlay overlay;
     private final StackPane root = new StackPane();
     private CameraSnapshot camera; // of the picture on screen
@@ -81,8 +90,17 @@ public final class Viewport {
     private boolean transformationWaiting; // the mouse has moved since then
     private double wheelTurned;            // notches that have not reached the transformation yet
     private Point2D boxStart; // where the left button went down outside of Object Mode; null if it is not held
+    private Hold hold;        // the same for a handle around the selection
     private double mouseX;
     private double mouseY;
+
+    /**
+     * A handle that the left button holds.
+     *
+     * @param center of the handles, when it was taken
+     */
+    private record Hold(Gizmo.Handle handle, Vector3f center, Point2D start) {
+    }
 
     /**
      * @param viewMode   how the scene is drawn at first
@@ -97,11 +115,18 @@ public final class Viewport {
         viewBar = new ViewBar(viewMode, onViewMode, this::focusView);
         overlay = new Overlay(boneTools);
         root.getChildren().addAll(frames.node(), overlay.node());
-        for (Region bar : List.of(meshTools.bar(), boneTools.bar(), viewBar.node())) {
-            StackPane.setAlignment(bar, bar == viewBar.node() ? Pos.TOP_RIGHT : Pos.TOP_LEFT);
+        for (Region bar : List.of(meshTools.bar(), boneTools.bar())) {
+            StackPane.setAlignment(bar, Pos.TOP_LEFT);
             StackPane.setMargin(bar, new Insets(8));
             root.getChildren().add(bar);
         }
+        VBox corner = new VBox(8, viewBar.node(), viewBall.node());
+        corner.setAlignment(Pos.TOP_RIGHT);
+        corner.setPickOnBounds(false); // the picture beside the ball can be clicked
+        corner.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        StackPane.setAlignment(corner, Pos.TOP_RIGHT);
+        StackPane.setMargin(corner, new Insets(8));
+        root.getChildren().add(corner);
         overlay.node().widthProperty().bind(root.widthProperty());
         overlay.node().heightProperty().bind(root.heightProperty());
         root.setFocusTraversable(true);
@@ -145,6 +170,7 @@ public final class Viewport {
 
     private void frameShown(CameraSnapshot shownCamera) {
         camera = shownCamera;
+        viewBall.show(camera);
         transformationShown = false;
         if (transformationWaiting) {
             updateTransformation();
@@ -160,6 +186,7 @@ public final class Viewport {
             tools().ifPresent(tools -> selected.remove(tools.object().id())); // its parts are drawn instead of a box
             long activeId = document.active().map(SceneObject::id).orElse(-1L);
             overlay.draw(mapping(), scene.shownObjects(), scene.tree(), selected, activeId, transformation);
+            drawHandles(overlay.node().getGraphicsContext2D());
             selectionBox().ifPresent(overlay::drawSelectionBox);
         }
     }
@@ -183,6 +210,7 @@ public final class Viewport {
     public void releaseAll() {
         navigation.releaseAll();
         boxStart = null;
+        hold = null;
         root.setCursor(Cursor.DEFAULT);
         if (transformation != null) {
             finishTransformation(false);
@@ -344,7 +372,8 @@ public final class Viewport {
 
         @Override
         public boolean canStart() {
-            return transformation == null && camera != null && !navigation.isLooking() && boxStart == null;
+            return transformation == null && camera != null && !navigation.isLooking() && boxStart == null
+                    && hold == null;
         }
 
         @Override
@@ -384,26 +413,87 @@ public final class Viewport {
         draw();
     }
 
+    // ---- The handles around the selection ---------------------------------------------------
+
+    /** Handles in the middle of what is selected, if there is something. */
+    private Optional<Gizmo> gizmo() {
+        return pivot().map(center -> new Gizmo(mapping(), center, viewBar.handles()));
+    }
+
+    private Optional<Vector3f> pivot() {
+        if (tools().isPresent()) {
+            return tools().get().pivot();
+        }
+        return document.selection().isEmpty() ? Optional.empty()
+                : Optional.of(ObjectTarget.center(document.tree(), document.selection()));
+    }
+
+    private void drawHandles(GraphicsContext gc) {
+        if (transformation == null) {
+            gizmo().ifPresent(gizmo -> {
+                Gizmo.Handle atMouse = root.isHover() ? gizmo.handleAt(mouseX, mouseY).orElse(null) : null;
+                gizmo.draw(gc, hold != null ? hold.handle() : atMouse);
+            });
+        } else if (hold != null) {
+            Vector3f center = hold.center().add(transformation.shift());
+            new Gizmo(mapping(), center, viewBar.handles()).drawOnly(gc, hold.handle());
+        }
+    }
+
+    /** The left button went down: takes the handle at the mouse, if there is one. */
+    private boolean takeHandle(MouseEvent event) {
+        if (!view.canStart() || event.isShiftDown() || event.isShortcutDown() || event.isAltDown()) {
+            return false; // these keys are for selecting
+        }
+        hold = gizmo().flatMap(gizmo -> gizmo.handleAt(mouseX, mouseY))
+                .map(handle -> new Hold(handle, pivot().orElseThrow(), new Point2D(mouseX, mouseY))).orElse(null);
+        return hold != null;
+    }
+
+    /** The mouse has gone far enough to show that it drags the handle. */
+    private void startWithHandle() {
+        Gizmo.Handle handle = hold.handle();
+        target(handle.kind()).ifPresent(target -> {
+            begin(handle.kind(), handle.kind().label(), target, handle.axis(), hold.start(), HINTS_HANDLE);
+            if (handle.kind() == Transformation.Kind.ROTATE && handle.axis() != null) {
+                transformation.holdRing(Gizmo.RING);
+            }
+            transformation.mouseTo(mouseX, mouseY);
+            updateTransformation();
+        });
+    }
+
+    /** The left button has let go of the handle. Without having dragged it, this is a click on what is behind. */
+    private void releaseHandle(MouseEvent event) {
+        if (transformation != null) {
+            finishTransformation(true);
+        } else {
+            hold = null;
+            tools().ifPresentOrElse(tools -> tools.click(event), () -> select(false));
+            draw();
+        }
+    }
+
     // ---- Moving, rotating and scaling -------------------------------------------------------
 
     private void startWithSelection(Transformation.Kind kind) {
-        if (!view.canStart()) {
-            return;
+        if (view.canStart()) {
+            target(kind).ifPresent(target -> start(kind, kind.label(), target, null));
         }
+    }
+
+    /** What is selected, to transform it. */
+    private Optional<Transformation.Target> target(Transformation.Kind kind) {
         if (tools().isPresent()) {
-            tools().get().grab(kind).ifPresent(target -> start(kind, kind.label(), target, null));
-        } else if (!document.selection().isEmpty()) {
-            start(kind, kind.label(), ObjectTarget.of(document.tree(), document.selection()), null);
+            return tools().get().grab(kind).map(Transformation.Target.class::cast);
         }
+        return document.selection().isEmpty() ? Optional.empty()
+                : Optional.of(ObjectTarget.of(document.tree(), document.selection()));
     }
 
     private void start(Transformation.Kind kind, String name, Transformation.Target target,
             Transformation.Axis axis) {
-        transformation = new Transformation(kind, target, axis, mapping(), mouseX, mouseY);
-        transformationName = name;
-        setBarsClickable(false); // a click on them accepts, as everywhere
-        wheelTurned = 0.0;
-        status.showHints(switch (kind) {
+        begin(kind, name, target, axis, new Point2D(mouseX, mouseY), switch (kind) {
             case INSET -> HINTS_INSET;
             case BEVEL -> HINTS_BEVEL;
             case LOOP_CUT -> HINTS_LOOP_CUT;
@@ -412,8 +502,18 @@ public final class Viewport {
         updateTransformation();
     }
 
+    /** @param from where the mouse begins */
+    private void begin(Transformation.Kind kind, String name, Transformation.Target target,
+            Transformation.Axis axis, Point2D from, String hints) {
+        transformation = new Transformation(kind, target, axis, mapping(), from.getX(), from.getY());
+        transformationName = name;
+        setBarsClickable(false); // a click on them accepts, as everywhere
+        wheelTurned = 0.0;
+        status.showHints(hints);
+    }
+
     private void setBarsClickable(boolean clickable) {
-        for (Region bar : List.of(meshTools.bar(), boneTools.bar(), viewBar.node())) {
+        for (Node bar : List.of(meshTools.bar(), boneTools.bar(), viewBar.node(), viewBall.node())) {
             bar.setMouseTransparent(!clickable);
         }
     }
@@ -452,6 +552,7 @@ public final class Viewport {
         status.show(changed ? transformationName : transformationName + " cancelled");
         transformation = null;
         transformationWaiting = false;
+        hold = null;
         setBarsClickable(true);
         showHints();
         draw();
@@ -467,9 +568,12 @@ public final class Viewport {
             return;
         }
         boxStart = null; // another button takes over
+        hold = null;
         switch (event.getButton()) {
             case PRIMARY -> {
-                if (tools().isEmpty()) {
+                if (takeHandle(event)) {
+                    draw();
+                } else if (tools().isEmpty()) {
                     select(event.isShiftDown());
                 } else if (camera != null) {
                     boxStart = new Point2D(mouseX, mouseY); // a click or a rectangle: the release tells
@@ -480,10 +584,42 @@ public final class Viewport {
                 root.setCursor(Cursor.NONE);
                 status.showHints(HINTS_FLYING);
             }
-            case MIDDLE -> document.active().ifPresent(object -> scene.setCameraPivot(tools()
-                    .map(PartTools::center)
-                    .orElseGet(() -> BoundingSphere.around(shown(document.selection())).center())));
+            case MIDDLE -> aimAtSelection();
             default -> { }
+        }
+    }
+
+    /** From now on, the camera turns around what is selected. */
+    private void aimAtSelection() {
+        document.active().ifPresent(object -> scene.setCameraPivot(tools().map(PartTools::center)
+                .orElseGet(() -> BoundingSphere.around(shown(document.selection())).center())));
+    }
+
+    /** Dragging anywhere shifts the camera. */
+    private void pan(double dx, double dy) {
+        navigation.pan(dx / Math.max(root.getHeight(), 1), dy / Math.max(root.getHeight(), 1));
+    }
+
+    /** What the ball with the axes does. */
+    private final class BallNavigation implements ViewBall.Navigation {
+        @Override
+        public void begin() {
+            focusView();
+            aimAtSelection();
+        }
+
+        @Override
+        public void turn(double dx, double dy, boolean shift) {
+            if (shift) {
+                pan(dx, dy);
+            } else {
+                navigation.orbit(dx, dy);
+            }
+        }
+
+        @Override
+        public void lookFrom(Vector3f side) {
+            scene.viewFrom(side);
         }
     }
 
@@ -493,12 +629,16 @@ public final class Viewport {
         remember(event);
         if (transformation != null) {
             updateTransformationFromMouse();
+        } else if (hold != null) {
+            if (hold.start().distance(mouseX, mouseY) > DRAG_START) {
+                startWithHandle();
+            }
         } else if (boxStart != null) {
             draw();
         } else if (event.getButton() == MouseButton.SECONDARY) {
             navigation.look(dx, dy);
         } else if (event.getButton() == MouseButton.MIDDLE && event.isShiftDown()) {
-            navigation.pan(dx / Math.max(root.getHeight(), 1), dy / Math.max(root.getHeight(), 1));
+            pan(dx, dy);
         } else if (event.getButton() == MouseButton.MIDDLE) {
             navigation.orbit(dx, dy);
         }
@@ -513,7 +653,9 @@ public final class Viewport {
 
     private void mouseReleased(MouseEvent event) {
         remember(event);
-        if (event.getButton() == MouseButton.PRIMARY && boxStart != null) {
+        if (event.getButton() == MouseButton.PRIMARY && hold != null) {
+            releaseHandle(event);
+        } else if (event.getButton() == MouseButton.PRIMARY && boxStart != null) {
             tools().ifPresent(tools -> selectParts(tools, event));
         } else if (event.getButton() == MouseButton.SECONDARY) {
             navigation.setLooking(false);
