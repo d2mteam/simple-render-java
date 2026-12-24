@@ -18,12 +18,15 @@ Mục tiêu của project: **đơn giản, dễ đọc, kiến trúc rõ ràng**
   B-spline hoặc Bézier).
 - **Hạt:** nguồn phát là một object trong scene; chỉnh tốc độ phát, tuổi thọ, trọng lực, gió, màu và kích thước theo tuổi;
   va chạm sàn; có mẫu lửa, khói, tia lửa, tuyết.
+- **Xương (rigging):** tự dựng bộ xương, gắn mesh vào rồi xoay xương để tạo dáng; xương nào kéo đỉnh nào được tính tự
+  động như *automatic weights* của Blender.
 - **Hoạt hình:** chạy animation của file glTF (xương, morph target, chuyển động của node) với thanh thời gian để tua.
 - **Hậu kỳ:** HDR, tone mapping (ACES, AgX, Reinhard), bloom, SSAO, FXAA, depth of field, motion blur.
 - **Xuất ảnh** PNG tới gấp đôi 4K, vẽ như trong viewport hoặc bằng path tracing (bóng đổ, phản chiếu, khúc xạ và ánh sáng
   gián tiếp đều đúng).
-- **Editor:** danh sách object, bảng thuộc tính, click để chọn, phím G / R / S, undo / redo.
-- **File dự án** (`.srp`): lưu toàn bộ scene để mở lại và làm tiếp; đóng editor khi chưa lưu thì được hỏi.
+- **Editor:** object xếp thành cây cha – con, bảng thuộc tính, click để chọn, phím G / R / S, undo / redo.
+- **File dự án** (`.srp`): lưu toàn bộ scene để mở lại và làm tiếp. Đóng editor khi chưa lưu thì được hỏi; chương trình
+  bị tắt đột ngột thì lần mở sau lấy lại được phần chưa lưu.
 - **Nạp model** OBJ + MTL và glTF / GLB (có Draco); **xuất model** ra GLB, mở lại thì sửa tiếp được.
 
 ## Module
@@ -36,7 +39,7 @@ app ──► ui ──► engine ──► render ──► core
 
 | Module | Việc duy nhất |
 | --- | --- |
-| `core` | Dữ liệu: mesh, đường cong và các phép sửa chúng, vật liệu, texture, animation, đèn, hạt, scene. Không OpenGL, không JavaFX |
+| `core` | Dữ liệu: mesh, đường cong, bộ xương và các phép sửa chúng, vật liệu, texture, animation, đèn, hạt, scene. Không OpenGL, không JavaFX |
 | `render` | Vẽ một `SceneSnapshot` bằng OpenGL |
 | `trace` | Vẽ một `SceneSnapshot` bằng path tracing trên CPU, cho ảnh xuất ra |
 | `engine` | Giữ render thread; là phần render duy nhất UI được gọi |
@@ -92,14 +95,35 @@ Nếu một model rất lớn báo thiếu bộ nhớ thì nâng mức đó lên
 | Tiến / lùi | Lăn chuột |
 | Xoay quanh / kéo ngang | Kéo chuột giữa / Shift + kéo chuột giữa |
 | Nhìn vào vùng chọn | **F** |
-| Sửa hình của mesh đang chọn | **Tab** (xem [Edit Mode](#edit-mode)) |
+| Sửa hình của mesh, hoặc dựng bộ xương đang chọn | **Tab** (xem [Edit Mode](#edit-mode) và [Xương](#xương-dựng-và-tạo-dáng)) |
+| Tạo dáng cho bộ xương | Ctrl + Tab |
 
-Thêm object bằng menu **Add** (hình cơ bản, đường cong, mảng mặt cong, đèn, nguồn hạt); thuộc tính nằm ở các tab
-*Object*, *World*, *Render* bên phải.
+Thêm object bằng menu **Add** (hình cơ bản, đường cong, mảng mặt cong, đèn, nguồn hạt, bộ xương, object rỗng); thuộc tính
+nằm ở các tab *Object*, *World*, *Render* bên phải.
 
 Để dùng vật liệu mẫu: chọn một mesh, rồi ở tab *Object*, dòng *Preset*, bấm **Choose…** và chọn trong nhóm *Plastic*,
 *Metal*, *Fabric* hay *Other*. Mẫu thay toàn bộ vật liệu cũ (Ctrl + Z để lấy lại); sau đó mọi giá trị và texture đều chỉnh
 tiếp được.
+
+### Cây object
+
+Các object ở góc trên bên phải xếp thành cây, như Outliner của Blender. Object con đi theo object cha: di chuyển, xoay,
+co giãn, ẩn, nhân bản hay xoá object cha thì cả nhánh bên dưới cũng vậy. Vị trí, góc xoay và scale của object con ở tab
+*Object* là so với object cha.
+
+| Thao tác | Phím / chuột |
+| --- | --- |
+| Cho các object đang chọn thuộc về một object khác | Kéo chúng thả lên object đó; hoặc chọn chúng trước, Shift + click object cha sau cùng, rồi Ctrl + **P** |
+| Gỡ ra | Thả xuống dưới dòng cuối của cây, hoặc Alt + **P** |
+| Gộp các object đang chọn thành một nhóm | Ctrl + **G** |
+| Chọn object cha / các object con | **[** / **]** |
+| Đổi tên / ẩn, hiện | Double click vào tên / click vào con mắt |
+
+Click phải trong cây cũng có các lệnh trên. Đổi cha thì object vẫn đứng yên tại chỗ. Nhóm là một object rỗng (*Empty*)
+đặt ở giữa những gì nó chứa. File glTF mở ra giữ nguyên cây của nó.
+
+Có hai điểm khác Blender: ẩn hoặc xoá object cha thì các con cũng bị ẩn hoặc xoá theo (muốn giữ chúng thì Alt + P trước),
+và chưa có Collection.
 
 ### Kính, nước, kim cương
 
@@ -122,6 +146,11 @@ môi trường (cả ảnh HDRI), camera, và các giá trị ở tab *Render*. 
 
 Tên file nằm trên tiêu đề cửa sổ, có thêm dấu `*` khi còn thay đổi chưa lưu. Lúc đó, nếu bạn đóng editor, tạo dự án mới
 hay mở dự án khác thì editor hỏi lưu trước.
+
+**Tự động lưu:** trong lúc còn thay đổi chưa lưu, cứ hai phút editor ghi một bản sao vào thư mục
+`~/.local/state/simple-render/autosave`; file dự án của bạn không bị đụng tới. Nếu chương trình bị tắt đột ngột, lần
+mở sau nó hỏi có lấy lại bản đó không: *Restore* là lấy lại (nhớ bấm lưu sau đó), *Discard* là bỏ đi, *Decide later* là
+để lần sau hỏi tiếp. Lưu dự án hoặc thoát như bình thường thì bản sao tự được xoá.
 
 File `.srp` thật ra là một file GLB: đổi đuôi thành `.glb` thì Blender và các phần mềm khác mở được, nhưng chỉ thấy các
 mesh đang hiện (xem [Xuất và mở lại model](#xuất-và-mở-lại-model)).
@@ -213,6 +242,55 @@ lấy lại).
 Giới hạn hiện tại: chưa có tay nắm (handle) riêng cho từng điểm như Bézier của Blender, ống có cùng một bán kính suốt
 chiều dài, và mỗi hình có nhiều nhất khoảng 100.000 mặt (nhiều hơn thì Resolution tự giảm).
 
+### Xương: dựng và tạo dáng
+
+Bộ xương (*armature*) là một object gồm nhiều xương. Mesh nào thuộc về nó trong [cây object](#cây-object) thì uốn theo
+các xương. Để tạo dáng cho một nhân vật:
+
+1. **Add → Armature → Human** cho một khung người 19 xương; hoặc *Single bone* cho một xương, rồi tự dựng tiếp từ đó.
+2. Bấm **Tab** và đưa các khớp vào đúng chỗ bên trong mesh. Xương luôn được vẽ đè lên mesh nên lúc nào cũng thấy.
+3. Bấm **Tab** để thoát. Chọn mesh, Shift + click bộ xương, rồi Ctrl + **P** (hoặc kéo mesh thả lên bộ xương trong cây).
+4. Bấm Ctrl + **Tab**, click một xương, rồi **R** để xoay nó.
+
+Dựng xương (**Tab**, Edit Mode):
+
+| Thao tác | Phím / chuột |
+| --- | --- |
+| Chọn | Click vào khớp, hoặc vào thân xương để chọn cả hai khớp của nó; Shift + click và kéo khung như ở mesh; **A** chọn tất cả |
+| Di chuyển / xoay / co giãn các khớp | **G** / **R** / **S** |
+| Cho xương mới mọc ra từ khớp đang chọn | **E** rồi rê chuột, hoặc Ctrl + click vào chỗ đặt khớp mới |
+| Cắt đôi xương | Nút **Subdivide** |
+| Làm xương y hệt ở phía bên kia (X = 0 là mặt gương) | Nút **Mirror**; tên hai bên có đuôi `.L` và `.R`. Bên kia có sẵn rồi thì được đặt lại cho đối xứng |
+| Xoá xương | **X** hoặc Del; xương bám vào nó chuyển sang bám vào xương phía trước |
+| Đổi tên | Chọn một xương rồi sửa ô *Name* ở góc khung nhìn |
+
+Tạo dáng (Ctrl + **Tab**, Pose Mode):
+
+| Thao tác | Phím / chuột |
+| --- | --- |
+| Xoay / co giãn xương | **R** / **S**; các xương bám vào nó đi theo |
+| Kéo xương | **G**: xương nối liền với xương phía trước thì quay về phía chuột, xương rời thì di chuyển |
+| Trả về lúc đầu | Alt + **R** / Alt + **G** / Alt + **S** bỏ phần xoay / di chuyển / co giãn của các xương đang chọn (không chọn gì là tất cả); nút **Clear pose** bỏ cả ba |
+
+Trong lúc dựng xương hay sửa hình của mesh, mesh hiện ở tư thế ban đầu; thoát ra thì tư thế đã đặt trở lại.
+
+Editor tự tính xương nào kéo đỉnh nào: xương ở gần kéo nhiều, và chỗ hai xương gặp nhau thì chuyển dần. Nó tự tính lại
+khi bạn sửa hình của mesh hay dời khớp. Mục *Bones* ở tab *Object* của mesh có thêm:
+
+- *Follows*: theo mọi xương ở gần, chỉ theo một xương (cho vật cứng như mũ hay kiếm), hoặc không theo xương nào;
+- **Renew weights**: tính lại, sau khi bạn đã dời cả mesh hoặc cả bộ xương đi chỗ khác;
+- **Apply pose**: biến tư thế đang thấy thành hình thật của mesh; từ đó nó thôi theo xương.
+
+Giới hạn hiện tại:
+
+- Chưa tự tạo keyframe cho xương được, chưa sửa trọng số bằng tay (weight paint), chưa có IK, và chưa có phím để xoay
+  xương quanh trục của chính nó.
+- Model có xương sẵn trong file thì vẫn dùng xương của nó. Muốn gắn mesh đó vào bộ xương tự dựng thì bấm
+  **Convert to mesh** ở mục *Animation* trước.
+- Mesh khoảng 100.000 đỉnh làm editor đứng vài giây ở lần tạo dáng đầu tiên.
+- Đèn, nguồn hạt và nhóm nằm trong bộ xương thì đi theo cả bộ xương, không theo từng xương.
+- Xoá bộ xương thì các mesh của nó cũng bị xoá, như với mọi object cha.
+
 ### Animation
 
 Mở một file glTF / GLB có animation thì nó chạy ngay, và một thanh thời gian hiện ra bên dưới khung nhìn: nút **Play** /
@@ -246,13 +324,15 @@ i5-13420H, tuỳ scene; 64 samples thì gấp bốn.
 
 ### Xuất và mở lại model
 
-Nút **Export model…** ghi các mesh đang chọn ra một file `.glb`; không chọn gì thì ghi mọi mesh đang hiện, kể cả sàn. Mở
-lại bằng **Open model…**: mọi thứ ở đúng chỗ cũ, mesh vẫn còn các mặt nhiều cạnh, đường cong vẫn còn điểm điều khiển, vật
-liệu vẫn còn node, modifier vẫn chỉnh tiếp được.
+Nút **Export model…** ghi các mesh đang chọn và mọi thứ thuộc về chúng ra một file `.glb`; không chọn gì thì ghi mọi
+mesh đang hiện, kể cả sàn. Mở lại bằng **Open model…**: mọi thứ ở đúng chỗ cũ trong cây, mesh vẫn còn các mặt nhiều
+cạnh, đường cong vẫn còn điểm điều khiển, vật liệu vẫn còn node, modifier vẫn chỉnh tiếp được, bộ xương vẫn tạo dáng
+tiếp được.
 
 Blender và các phần mềm khác cũng mở được file này, nhưng chỉ thấy những gì glTF có: tam giác và vật liệu thường. Chúng
-không thấy node (thay vào đó là các giá trị của vật liệu lúc tắt *Use Nodes*) và subsurface. Khi một map phải gộp với map
-khác (alpha vào base colour, metallic với roughness) mà hai map có tiling khác nhau, map gộp dùng tiling của map đầu.
+không thấy node (thay vào đó là các giá trị của vật liệu lúc tắt *Use Nodes*) và subsurface. Bộ xương thành xương và
+skin của glTF, đứng ở tư thế lúc xuất. Khi một map phải gộp với map khác (alpha vào base colour, metallic với roughness)
+mà hai map có tiling khác nhau, map gộp dùng tiling của map đầu.
 
 Nếu phần mềm khác đã sửa mesh hoặc vật liệu rồi lưu lại, editor lấy bản đã sửa đó, nên không còn điểm điều khiển hay node
 của phần bị sửa. File GLB xuất ra không chứa đèn, nguồn hạt, môi trường và các giá trị ở tab *Render*; muốn giữ cả những

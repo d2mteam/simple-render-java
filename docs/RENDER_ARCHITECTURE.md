@@ -21,12 +21,12 @@ app ──► ui ──► engine ──► render ──► core
 
 | Module | Nội dung chính | Được dùng |
 | --- | --- | --- |
-| `core` | `math` (`Vector3f`, `Matrix4f`, `Rotations`, `Ray`), `asset` (`MeshData`, `Shape`, `MaterialData`, `MaterialPreset`, `TextureData`, `ProceduralTexture`, `HdrImage`, `PrimitiveMeshes`), `asset.node` (`NodeGraph`, `ShaderNode`, `NodeType`, `MaterialNodes`), `asset.polygon` (`PolygonMesh`, `ModifiedMesh`, `MeshOperations`, `Bevel`, `LoopCut`, `MeshSelection`), `asset.spline` (`Spline`, `Interpolation`, `SplineOperations`), `animation` (`Rig`, `Clip`, `MeshMotion`, `Deformer`), `particle` (`EmitterSettings`, `ParticleSystem`), `scene` (`Scene`, `SceneObject`, `Light`, `Environment`, `Camera`, `Picker`, `ElementPicker`, `PostProcessSettings`, `Project`) | slf4j |
+| `core` | `math` (`Vector3f`, `Matrix4f`, `Transform`, `Rotations`, `Ray`), `asset` (`MeshData`, `Shape`, `MaterialData`, `MaterialPreset`, `TextureData`, `ProceduralTexture`, `HdrImage`, `PrimitiveMeshes`), `asset.node` (`NodeGraph`, `ShaderNode`, `NodeType`, `MaterialNodes`), `asset.polygon` (`PolygonMesh`, `ModifiedMesh`, `MeshOperations`, `Bevel`, `LoopCut`, `MeshSelection`), `asset.spline` (`Spline`, `Interpolation`, `SplineOperations`), `animation` (`Rig`, `Clip`, `MeshMotion`, `Deformer`, `Armature`, `Binding`), `particle` (`EmitterSettings`, `ParticleSystem`), `scene` (`Scene`, `SceneObject`, `SceneTree`, `Light`, `Environment`, `Camera`, `Picker`, `ElementPicker`, `PostProcessSettings`, `Project`) | slf4j |
 | `render` | `Renderer` và các pass, `render.gl` (wrapper OpenGL mỏng), `render.nodes` (sinh GLSL từ node), shader GLSL | `core`, LWJGL |
 | `trace` | `PathTracer`, `TraceScene`, `Bvh`, `PathSampler`, `Bsdf`, `Denoiser`, `trace.nodes` (tính vật liệu node trên CPU) | `core` |
 | `engine` | `Engine`, `EngineHost`, `EngineConfig`, `CapturedImage` | `core`, `trace`; `render` chỉ là `implementation` nên UI không thấy |
 | `importer` | `ModelImporters` (chọn importer theo đuôi file), `ModelImporter`, `importer.obj`, `importer.gltf` (có cả `GltfModelExporter` và `ProjectFile`) | `core`, gson, GraalJS + GraalWasm (giải nén Draco) |
-| `ui` | Editor JavaFX: `EditorWindow`, `viewport/` (có Edit Mode), `panel/`, `nodes/` (node editor), `edit/` (undo), `widget/` | `engine`, `importer`, JavaFX |
+| `ui` | Editor JavaFX: `EditorWindow`, `viewport/` (có Edit Mode và Pose Mode), `panel/` (cây object, bảng thuộc tính), `nodes/` (node editor), `edit/` (undo), `widget/` | `engine`, `importer`, JavaFX |
 | `app` | `Main`, `SimpleRenderApp`, `LaunchOptions` | `ui` |
 
 `importer` chỉ thấy `core`, nên code đọc file không gọi được renderer hay UI.
@@ -36,14 +36,22 @@ app ──► ui ──► engine ──► render ──► core
 
 ## 3. Dữ liệu và quy ước
 
-- `SceneObject` là record bất biến: `id`, `name`, `visible`, `Transform`, `ObjectContent`. Content là một trong ba loại:
-  `Mesh` (mesh + vật liệu, thêm `MeshMotion` nếu có animation), `Lamp` (đèn), `Emitter` (nguồn hạt).
+- `SceneObject` là record bất biến: `id`, `parent`, `name`, `visible`, `Transform`, `ObjectContent`. Content là một trong
+  năm loại: `Mesh` (mesh + vật liệu, thêm `MeshMotion` nếu có animation hoặc `Binding` nếu gắn vào xương), `Lamp` (đèn),
+  `Emitter` (nguồn hạt), `Bones` (bộ xương), `Empty` (nhóm).
 - Muốn sửa thì tạo bản sao: `scene.replace(object.withTransform(...))`, `material.with(m -> m.roughness = 0.2f)`.
   `Light`, `Environment`, `EmitterSettings`, `ProceduralTexture` đều có `with(...)` giống vậy. Bản sao giữ nguyên `id`,
   nên một bước undo chỉ là cặp (bản cũ, bản mới) cùng vị trí trong danh sách (`ui/edit/Document`).
+- **Cây object:** object chỉ nhớ `id` của object cha, và `Transform` của nó là so với object cha. `Scene` vẫn giữ một
+  danh sách phẳng; `SceneTree` dựng cây từ danh sách đó và tính ma trận thế giới của mọi object (`PlacedObject`), một
+  lần sau mỗi thay đổi. Ai cần vị trí trong thế giới (snapshot, picking, khung chọn, hạt) đều hỏi nó. Nhờ vậy di chuyển
+  object cha chỉ là đổi một object, và undo không cần biết gì về cây.
+- **Đổi cha** (`SceneTree.moveTo`) tính lại `Transform` để object đứng yên. `Transform` không biểu diễn được hình bị xiên
+  (con xoay trong một object cha co giãn không đều), nên mesh giữ phần còn dư trong `localMatrix` của nó.
 - Màu luôn là RGB **tuyến tính**. UI hiện màu sRGB cho người dùng rồi đổi sang tuyến tính khi lưu.
 - Trục Y hướng lên, hệ tay phải, đơn vị là mét. Ma trận là `float[16]` column-major (theo quy ước OpenGL).
-- `Transform` gồm vị trí, góc xoay Euler (độ, áp theo thứ tự X rồi Y rồi Z), và scale.
+- `Transform` gồm vị trí, góc xoay Euler (độ, áp theo thứ tự X rồi Y rồi Z), và scale. `Transform.of` đổi ngược từ ma
+  trận, chọn bộ góc gần với góc cũ nhất.
 - Đèn chiếu theo trục **-Y** cục bộ của object; nguồn hạt phát theo trục **+Y** cục bộ.
 - UV (0, 0) là góc trên bên trái ảnh. Normal map theo quy ước OpenGL (xanh lá hướng lên).
 
@@ -54,7 +62,7 @@ Vòng lặp nằm trong `Engine.runLoop()` trên thread `render-thread`:
 ```
 1. áp các yêu cầu mới nhất từ UI: resize, đổi shader, post-process settings, chụp ảnh PNG
 2. scene.update(dt, input)       camera di chuyển, các ParticleSystem chạy mô phỏng, đồng hồ animation chạy tiếp
-3. scene.snapshot()              chép camera, môi trường, đèn, mesh (đã uốn theo animation) và hạt đang hiện
+3. scene.snapshot()              chép camera, môi trường, đèn, mesh (đã uốn theo animation và xương) và hạt đang hiện
 4. renderer.render(snapshot)
      ScenePass             shadow map ─► environment map (chỉ khi môi trường đổi) ─► nền ─► mesh đục   → HDR target
      AmbientOcclusionPass  SSAO, nhân lên HDR target (nền, kính và hạt không bị ảnh hưởng)
@@ -96,7 +104,8 @@ giữa. Kính có ghi depth, vì DOF và overlay của Edit Mode cần biết n�
 `GpuResourceCache` upload mesh và texture ở lần vẽ đầu tiên, theo identity của object CPU. Thứ gì không được vẽ trong
 khoảng 120 frame thì bị giải phóng; cần lại thì upload lại. Nhờ vậy kéo slider của texture tự sinh, mỗi bước tạo một
 `TextureData` mới, không làm đầy bộ nhớ GPU. Sampler dùng chung theo giá trị (`SamplerData` là record).
-Mesh có animation là một `MeshData` mới ở mỗi frame, nhưng luôn mang cùng một `key()`, nên nó được ghi đè lên buffer cũ.
+Mesh có animation hoặc bị xương uốn là một `MeshData` mới ở mỗi tư thế, nhưng luôn mang cùng một `key()`, nên nó được ghi
+đè lên buffer cũ.
 
 Những thứ khác cũng tự trả lại bộ nhớ:
 - Ảnh trung gian của các pass (`RenderTargetPool`) bị xoá ngay khi có một frame không cần tới, ví dụ khi tắt một hiệu
@@ -243,6 +252,32 @@ Package `animation` của `core` giữ animation của một file model, và u�
 - **UI:** `ui/Timeline` là thanh dưới khung nhìn, `ui/panel/AnimationRows` là mục *Animation* ở tab *Object*. Chạy, dừng và
   tua không nằm trong undo; đổi clip thì có.
 
+### Xương dựng trong editor
+
+`Rig` là cây node của một file, chỉ để chạy lại. Xương tự dựng thì cần sửa được, nên có kiểu dữ liệu riêng:
+
+| Class | Việc |
+| --- | --- |
+| `Armature`, `Bone` | Bộ xương, bất biến. Mỗi xương có đầu và đuôi lúc nghỉ, xương cha, và tư thế (một `Transform` quanh đầu xương). `moves()` cho ra ma trận mà tư thế áp lên từng xương |
+| `Binding` | Gắn một mesh vào các xương: chỉ nhớ mesh nằm ở đâu so với bộ xương lúc gắn, và theo mọi xương hay chỉ một xương |
+| `BoneHeat` | Tính xương nào kéo đỉnh nào |
+| `ArmatureOperations`, `PrimitiveArmatures` | Các phép sửa bộ xương (extrude, xoá, cắt đôi, đối xứng); khung có sẵn |
+
+- **Ai uốn ai:** mesh có `Binding` đi theo bộ xương gần nhất ở phía trên nó trong cây (`SceneTree.armature`).
+  `PlacedObject.shownAt` uốn nó ngay lúc cần vẽ, bằng cùng `Deformer` với animation của file. Object trong scene luôn giữ
+  mesh lúc nghỉ, nên Edit Mode, modifier, undo và lưu file dùng nó như mesh thường.
+- **Gắn và gỡ** xảy ra khi đổi cha (`Document.setParent`): mesh đi vào một bộ xương thì được gắn, đi ra thì trở lại hình
+  lúc nghỉ. `SceneTree.cutOut` (xuất một phần của scene) giữ nguyên tư thế đang thấy cho mesh bị tách khỏi xương của nó.
+- **Trọng số** theo cách "bone heat" của Blender (Baran và Popović 2007): mỗi đỉnh nhận nhiệt từ xương gần nó nhất, càng
+  gần càng mạnh, rồi nhiệt lan dọc theo bề mặt. Vì lan theo bề mặt nên tay không kéo theo phần hông ở ngay cạnh nó. Mỗi
+  xương là một hệ phương trình thưa, giải bằng conjugate gradient, các xương chạy song song; mỗi đỉnh giữ bốn xương mạnh
+  nhất.
+- **Trọng số là dữ liệu suy ra:** `Binding` tính chúng ở lần uốn đầu tiên, và tính lại khi mesh hoặc bộ xương lúc nghỉ
+  đổi; chúng không có trong undo và file dự án. Mất khoảng 0,1 giây với 10.000 đỉnh, 0,7 giây với 30.000 và vài giây với
+  100.000 (19 xương), trên thread nào hỏi trước, nên viewport đứng trong lúc đó.
+- So với trọng số do hoạ sĩ vẽ của hai model mẫu trong bộ Khronos (CesiumMan, Fox), đỉnh lệch trung bình 0,3 – 0,4 % kích
+  thước model.
+
 ## 11. Path tracing
 
 Module `trace` là phiên bản CPU của `ScenePass`, cho ảnh xuất ra:
@@ -293,6 +328,10 @@ Chưa hỗ trợ: normal map riêng của clearcoat, và màu phản chiếu kh�
 `GltfAnimationReader` chỉ tạo `MeshMotion` cho mesh mà một clip thật sự làm chuyển động; mesh khác trong file vẫn là mesh
 thường và sửa được. Animation bị hỏng thì được ghi log và bỏ qua, model vẫn mở ra ở tư thế nghỉ.
 
+Cây node của file thành cây object, bỏ những nhánh không có gì để thấy. File không có một gốc chung thì được đặt vào một
+nhóm mang tên file. Mesh mà chỗ đứng do xương hay clip của file quyết định thì không nằm ở chỗ của node nó trong cây, mà
+nằm ngay dưới gốc; với file do editor ghi thì nằm dưới object chứa các xương đó.
+
 ### Ghi file GLB
 
 `GltfModelExporter` ghi mesh, vật liệu và ảnh theo đúng glTF chuẩn (`GltfMaterialWriter` làm ngược lại
@@ -303,10 +342,17 @@ file cũ không có giá trị đó sẽ nhận giá trị của `MaterialData.D
 
 File do editor ghi (nhận ra qua `asset.generator`) giữ nguyên vị trí khi mở; model khác được đặt đứng trên sàn.
 
+Cây object được ghi thành cây node. glTF không cho phép ma trận bị xiên, nên một mesh như vậy được ghi bằng hai node lồng
+nhau có tích đúng bằng ma trận đó (`Slant`), và mở lại thì gộp về một object.
+
 Xương, skin, morph target và mọi clip được `GltfAnimationWriter` ghi theo đúng chuẩn. Mỗi model là một cây node đặt dưới
 node giữ vị trí của nó; phần nào bị dời đi riêng thì có một bản sao của cây đó, vì trong glTF, mesh có skin chỉ đi theo
 xương chứ không theo node của nó. `extras` (`SavedAnimation`) chỉ nói những gì thuộc về nhau: node và clip nào là của một
 `Rig`, object nào thuộc cùng một bản của model, và clip đang chọn.
+
+Xương tự dựng (`GltfBones`) được ghi thành joint và skin ở tư thế hiện tại, nên phần mềm khác thấy đúng những gì đang
+hiện. glTF không biết đuôi xương và tư thế nghỉ, nên cả `Armature` và `Binding` nằm thêm trong `extras`; chúng chỉ được
+dùng khi file do chính editor ghi.
 
 ### File dự án
 
@@ -317,11 +363,21 @@ HDRI nằm trong file dưới dạng `.hdr` (`RadianceHdrWriter`).
 
 - Đèn, nguồn hạt, môi trường, camera và post-process được ghi nguyên cả record bằng Gson, và khi đọc thì đặt lên trên các
   giá trị mặc định. Thêm một giá trị vào các record này thì nó tự được lưu; file cũ nhận giá trị mặc định.
+- File có số phiên bản. Bản 2 thêm object cha và xương; bản 1 vẫn mở được.
 - File được ghi ra `.part` rồi mới đổi tên, nên lưu hỏng giữa chừng không làm mất file cũ. File hỏng, file của phiên bản
   mới hơn hay GLB thường thì báo lỗi, và scene đang mở không đổi.
 - `Document.isModified()` so bước undo hiện tại với bước lúc lưu, nên undo về đúng chỗ đã lưu thì coi như chưa sửa gì.
   Di chuyển camera không tính là sửa. `ProjectFiles` (menu *File*) hỏi trước khi bỏ những thay đổi chưa lưu, và lưu ở
   thread nền: dữ liệu bất biến nên trong lúc đó vẫn sửa tiếp được. Đóng cửa sổ thì chờ lần lưu cuối ghi xong.
+
+### Tự động lưu
+
+`ui/Autosave` ghi một bản `.srp` đầy đủ mỗi 120 giây, nếu có thay đổi mà cả file dự án lẫn bản sao trước đó chưa có.
+`AutosaveFiles` giữ thư mục chứa chúng: mỗi editor đang chạy có một bản sao và một file `.lock` mà nó khoá suốt lúc
+chạy, bên trong ghi đường dẫn của dự án. Hệ điều hành tự nhả khoá khi chương trình chết, kể cả khi bị `kill -9`, nên lúc
+khởi động, bản sao nào có khoá không ai giữ là do một lần chết để lại. Nhờ vậy nhiều editor chạy cùng lúc không lấy nhầm
+của nhau. Khôi phục thì dự án được coi là chưa lưu (`Document.markUnsaved`), và bản cũ chỉ bị xoá sau khi editor mới đã
+có bản sao của riêng nó.
 
 ## 13. Edit Mode
 
@@ -343,7 +399,8 @@ hình thì cần hình dạng thật, đó là `PolygonMesh` (package `asset.pol
 | `ElementPicker` | Tìm đỉnh, cạnh, mặt ở dưới chuột hoặc trong khung chọn |
 | `EditOverlayPass` | Vẽ cạnh, đỉnh và mặt đang chọn |
 | `ui/viewport/MeshEditor` | Trạng thái của Edit Mode: đang sửa object nào, chọn phần nào |
-| `ui/viewport/Transformation` | Một lần G, R, S, inset, bevel hoặc loop cut đang diễn ra, trên cả object (`ObjectTarget`) hoặc trên một phần của mesh (`MeshTarget`) |
+| `ui/viewport/MeshTools` | Phím, click và nút của Edit Mode; `MeshEditor` làm phần việc còn lại |
+| `ui/viewport/Transformation` | Một lần G, R, S, inset, bevel hoặc loop cut đang diễn ra, trên một `Target`: cả object (`ObjectTarget`), một phần của mesh (`MeshTarget`), khớp (`JointTarget`) hoặc xương (`PoseTarget`) |
 
 - **Undo:** mỗi bước sửa thay object bằng bản có `MeshData` mới, nên `Document` không cần biết gì về Edit Mode. `MeshEditor`
   đi theo `Document` và nhớ vùng chọn của từng `MeshData`, nhờ vậy undo trả lại cả vùng chọn. Mỗi bước giữ một mesh cũ,
@@ -381,6 +438,21 @@ vẽ thành ống (`Tube`); mảng có nhiều hàng.
 - **Phép sửa điểm** (`SplineOperations`) phải giữ cho mảng luôn là một lưới, nên chỉ thêm và bớt cả hàng hoặc cả cột.
   Phép sửa chỉ viết cho cột; với hàng thì mảng được xoay lại để hàng thành cột.
 
+### Sửa và tạo dáng cho xương
+
+`Viewport` không biết đang sửa mesh hay xương: nó chỉ nói chuyện với `PartTools` (phím, click, khung chọn, vùng chọn để
+G / R / S), và hỏi `EditorMode` là OBJECT, EDIT hay POSE. `MeshTools` và `BoneTools` là hai bản của interface đó.
+
+- `BoneEditor` giữ trạng thái: trong Edit Mode vùng chọn là các khớp (`Armature.Joint`), trong Pose Mode là các xương. Nó
+  nhớ vùng chọn theo từng `Armature`, giống `MeshEditor`, nên undo trả lại cả vùng chọn.
+- Hai xương nối liền nhau dùng chung một khớp, chỉ vì đuôi xương trước và đầu xương sau nằm đúng một chỗ; không có cờ nào
+  phải giữ cho khớp với hình.
+- `BoneView` vẽ xương bằng Canvas đè lên ảnh, và tìm xương ở dưới chuột. Nó không đi qua renderer, nên xương luôn thấy
+  được và không bao giờ có trong ảnh xuất ra.
+- Đang dựng xương hay đang sửa một mesh có xương thì `Scene.setAtRest` cho mesh đó hiện ở hình lúc nghỉ.
+- `WorldTransform` là phép tính chung cho object và xương: sửa một `Transform` theo trục của thế giới, trong khi nó được
+  định nghĩa trong không gian của object cha hoặc của xương cha.
+
 ## 14. Mở rộng
 
 - **Thêm scene shader:** tạo `shaders/<tên>.frag` (dùng chung `mesh.vert`, `#include "material.glsl"`), thêm tên vào
@@ -399,22 +471,24 @@ vẽ thành ống (`Tube`); mảng có nhiều hàng.
 - **Thêm giá trị vào vật liệu:** thêm field vào `MaterialData`, rồi dùng nó ở hai nơi: GPU (`MaterialBinder`,
   `material.glsl`, `principled.glsl`) và path tracing (`PlainSurfaceReader`, `Bsdf`). Thêm control trong
   `ui/panel/MaterialRows`; file GLB và file dự án tự có giá trị mới.
-- **Thêm phép sửa mesh:** viết nó trong `MeshOperations`, gọi nó từ `MeshEditor`, rồi thêm phím trong `Viewport.editKey`
-  và nút trong `EditBar`. Phép nào cần rê chuột để chọn độ lớn (như bevel) thì là một class riêng với `of` và `at`, và một
-  `Transformation.Kind` mới.
+- **Thêm phép sửa mesh:** viết nó trong `MeshOperations`, gọi nó từ `MeshEditor`, rồi thêm phím trong `MeshTools.key` và
+  nút trong `EditBar`. Với xương thì là `ArmatureOperations`, `BoneEditor`, `BoneTools` và `BoneBar`. Phép nào cần rê
+  chuột để chọn độ lớn (như bevel) thì là một class riêng với `of` và `at`, và một `Transformation.Kind` mới.
 - **Thêm kiểu nội suy:** thêm một hằng vào `Interpolation` và một nhánh tính trọng số trong `weights()`; nó tự có trong ô
   *Interpolation*, cho cả đường cong lẫn mảng.
-- **Thêm loại object:** thêm một record vào `ObjectContent` (sealed), xử lý nó trong `Scene.snapshot()`, renderer và
-  bảng thuộc tính; trình biên dịch chỉ ra mọi `switch` còn thiếu.
+- **Thêm khung xương có sẵn:** thêm một hàm vào `PrimitiveArmatures` và một dòng trong `AddMenu`.
+- **Thêm loại object:** thêm một record vào `ObjectContent` (sealed), xử lý nó trong `Scene.snapshot()`, renderer,
+  `ProjectFile`, cây object và bảng thuộc tính; trình biên dịch chỉ ra mọi `switch` còn thiếu.
 
 ## 15. Kiểm thử
 
-- `./gradlew test`: một số test nhỏ cho phần dễ sai: phép tính ma trận và góc xoay, picking, undo, mô phỏng hạt, các
-  phép sửa mesh, nội suy đường cong và mảng, animation, đọc file `.hdr`, importer OBJ và glTF, ghi GLB và file dự án rồi
-  đọc lại, graph node và việc sửa graph trong editor. Ngoài ra có vài test render thật (dùng `TestRenderer`), lưu ảnh vào
-  `render/build/renders/`; `NodeMaterialsTest` kiểm tra vật liệu sau *Use Nodes* cho ảnh giống vật liệu thường (sai khác
-  trung bình dưới 1/255); `MaterialPresetsTest` vẽ mọi vật liệu mẫu (`material-presets.png`) và kiểm tra rằng trong một
-  căn phòng trắng không mẫu nào sáng hơn tường, tức là không phản chiếu nhiều hơn ánh sáng nhận được. `PathTracerTest`
-  kiểm tra điều đó cho path tracing, và `NodeSurfaceReaderTest` so vật liệu node trên CPU với GPU.
+- `./gradlew test`: một số test nhỏ cho phần dễ sai: phép tính ma trận và góc xoay, cây object, picking, undo, mô phỏng
+  hạt, các phép sửa mesh và xương, nội suy đường cong và mảng, animation, đọc file `.hdr`, importer OBJ và glTF, ghi GLB
+  và file dự án rồi đọc lại, tự động lưu, graph node và việc sửa graph trong editor. Ngoài ra có vài test render thật
+  (dùng `TestRenderer`), lưu ảnh vào `render/build/renders/`; `NodeMaterialsTest` kiểm tra vật liệu sau *Use Nodes* cho
+  ảnh giống vật liệu thường (sai khác trung bình dưới 1/255); `MaterialPresetsTest` vẽ mọi vật liệu mẫu
+  (`material-presets.png`) và kiểm tra rằng trong một căn phòng trắng không mẫu nào sáng hơn tường, tức là không phản
+  chiếu nhiều hơn ánh sáng nhận được. `PathTracerTest` kiểm tra điều đó cho path tracing, và `NodeSurfaceReaderTest` so
+  vật liệu node trên CPU với GPU.
 - Smoke test app thật: `./gradlew run --args="--model test.obj --max-frames 300"` sẽ tự thoát sau 300 frame;
   `--export out.png` lưu ảnh để xem.
