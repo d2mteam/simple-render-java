@@ -89,7 +89,8 @@ final class ModelOpener {
 
     private Model load(Path path, String clip) {
         List<SceneObject> objects = importers.load(path, clip);
-        return new Model(objects, objects.isEmpty() ? null : BoundingSphere.ofMovement(new SceneTree(objects).placed()));
+        return new Model(objects,
+                objects.isEmpty() ? null : BoundingSphere.ofMovement(new SceneTree(objects).placed()));
     }
 
     private void add(Model model, String name, boolean play, boolean atStart) {

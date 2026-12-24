@@ -42,6 +42,7 @@ public final class EditorWindow {
     private final Viewport viewport;
     private final ModelOpener opener;
     private final ProjectFiles projects;
+    private final Autosave autosave;
     private final ExecutorService background = Executors.newCachedThreadPool(runnable -> {
         Thread thread = new Thread(runnable, "editor-background");
         thread.setDaemon(true);
@@ -58,6 +59,7 @@ public final class EditorWindow {
     private final String initialShader;
     private final Timeline timeline;
     private PostProcessSettings sentPostProcess;
+    private CompletableFuture<Void> loaded = CompletableFuture.completedFuture(null); // the files at the start
     private String startClip;
     private double startTime;
     private boolean startPlaying;
@@ -70,6 +72,7 @@ public final class EditorWindow {
         opener = new ModelOpener(document, viewport, status, background);
         nodeEditor = new NodeEditor(document, background, status);
         projects = new ProjectFiles(document, viewport, status, background);
+        autosave = new Autosave(document, projects, viewport, status, background);
         timeline = new Timeline(document);
         ObjectActions objectActions = new ObjectActions(document, status);
         shortcuts = new Shortcuts(document, viewport, status, nodeEditor, projects, timeline, objectActions);
@@ -146,10 +149,13 @@ public final class EditorWindow {
         if (projectPath == null && modelPath == null) {
             status.show("Ready. Add something from the Add menu, or open a model.");
         } else {
-            CompletableFuture<Void> loaded = projectPath == null ? CompletableFuture.completedFuture(null)
-                    : projects.open(projectPath).thenRun(() -> engine.scene().setAnimationTime(startTime));
-            engine.countFramesAfter(modelPath == null ? loaded
-                    : loaded.thenCompose(nothing -> opener.openAtStart(modelPath, startClip, startPlaying)));
+            if (projectPath != null) {
+                loaded = projects.open(projectPath).thenRun(() -> engine.scene().setAnimationTime(startTime));
+            }
+            if (modelPath != null) {
+                loaded = loaded.thenCompose(nothing -> opener.openAtStart(modelPath, startClip, startPlaying));
+            }
+            engine.countFramesAfter(loaded);
         }
         engine.start(new EngineHost() {
             @Override
@@ -171,9 +177,15 @@ public final class EditorWindow {
         viewport.focusView();
     }
 
+    /** Protects unsaved changes against a crash, see {@link Autosave}. Call after {@link #show}. */
+    public void startAutosave(Stage stage) {
+        loaded.thenRun(() -> Platform.runLater(() -> autosave.start(stage)));
+    }
+
     /** Stops background work. The caller stops the engine. */
     public void close() {
         projects.finishWriting();
+        autosave.stop();
         background.shutdownNow();
     }
 
@@ -197,10 +209,11 @@ public final class EditorWindow {
     /** The render loop ended on its own: either --max-frames was reached or it crashed. */
     private void onEngineStopped(Throwable error) {
         if (error != null) {
+            autosave.copy(); // who knows what else will fail
             Alert alert = new Alert(Alert.AlertType.ERROR, String.valueOf(error));
             alert.setHeaderText("The render engine stopped");
             alert.showAndWait();
         }
-        Platform.exit();
+        projects.unlessUnsaved(Platform::exit);
     }
 }

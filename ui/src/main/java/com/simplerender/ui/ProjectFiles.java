@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import javafx.application.Platform;
 import javafx.scene.control.Alert;
 import javafx.scene.control.ButtonBar.ButtonData;
@@ -119,7 +120,28 @@ final class ProjectFiles {
      * then, the user is asked first. The future completes on the JavaFX thread once this is done, or has failed.
      */
     CompletableFuture<Void> open(Path path) {
-        String name = path.getFileName().toString();
+        return load(path, name(path), project -> {
+            replace(project, path);
+            status.show("Opened " + name(path));
+        });
+    }
+
+    /**
+     * Like {@link #open} for a copy of a project that was never saved, see {@link Autosave}.
+     *
+     * @param original the file of the project, or {@code null}
+     * @param then     runs when the project is there
+     */
+    void restore(Path copy, Path original, Runnable then) {
+        load(copy, "the copy of " + name(original), project -> {
+            replace(project, original);
+            document.markUnsaved();
+            status.show("Restored the changes to " + name(original) + ". Save to keep them");
+            then.run();
+        });
+    }
+
+    private CompletableFuture<Void> load(Path path, String name, Consumer<Project> then) {
         status.show("Opening " + name + "…");
         int number = ++opening;
         CompletableFuture<Void> done = new CompletableFuture<>();
@@ -137,10 +159,7 @@ final class ProjectFiles {
                 if (error != null) {
                     status.showError("Could not open " + name, reason(error));
                 } else {
-                    unlessUnsaved(() -> {
-                        replace(project, path);
-                        status.show("Opened " + name);
-                    });
+                    unlessUnsaved(() -> then.accept(project));
                 }
             } finally {
                 done.complete(null);
@@ -205,7 +224,7 @@ final class ProjectFiles {
     // ---- Unsaved changes --------------------------------------------------------------------
 
     /** Runs {@code then}, which discards the project, unless the user wants to keep unsaved changes. */
-    private void unlessUnsaved(Runnable then) {
+    void unlessUnsaved(Runnable then) {
         if (asking) {
             return;
         }
@@ -233,7 +252,7 @@ final class ProjectFiles {
                 save, discard, ButtonType.CANCEL);
         alert.initOwner(stage);
         alert.setTitle("Unsaved changes");
-        alert.setHeaderText("Save the changes to " + name() + "?");
+        alert.setHeaderText("Save the changes to " + name(file) + "?");
         asking = true;
         ButtonType answer = alert.showAndWait().orElse(ButtonType.CANCEL);
         asking = false;
@@ -257,12 +276,18 @@ final class ProjectFiles {
         document.replaceAll(project);
     }
 
-    private String name() {
+    /** The file of the project, or {@code null} if it has none yet. */
+    Path file() {
+        return file;
+    }
+
+    /** What the user calls a project by its file, which may be {@code null}. */
+    static String name(Path file) {
         return file != null ? file.getFileName().toString() : "Untitled";
     }
 
     private void showTitle() {
-        stage.setTitle(name() + (document.isModified() ? "*" : "") + " - Simple Render");
+        stage.setTitle(name(file) + (document.isModified() ? "*" : "") + " - Simple Render");
     }
 
     /** What went wrong in the background, without the wrappers around it. */

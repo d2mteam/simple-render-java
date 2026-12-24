@@ -101,6 +101,12 @@ public final class Document {
         notifyListeners();
     }
 
+    /** From now on, {@link #isModified} until something is saved. */
+    public void markUnsaved() {
+        savedState = null;
+        notifyListeners();
+    }
+
     /** Whether something differs from what was saved last. The camera does not count. */
     public boolean isModified() {
         return state() != savedState || postBefore != null

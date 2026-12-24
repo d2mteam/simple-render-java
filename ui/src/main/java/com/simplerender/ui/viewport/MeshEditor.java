@@ -457,7 +457,8 @@ final class MeshEditor {
         }
         SceneObject original = object;
         Kind kind = selection.kind();
-        return Optional.of(new MeshTarget(original, placed.modelMatrix(), shape, new MeshSelection(Kind.EDGE, Set.of(edge.getAsInt())),
+        return Optional.of(new MeshTarget(original, placed.modelMatrix(), shape,
+                new MeshSelection(Kind.EDGE, Set.of(edge.getAsInt())),
                 cut -> withShape(original, kind != Kind.VERTEX ? cut
                         : new Edited<>(cut.shape(), cut.selection().to(kind, (PolygonMesh) cut.shape())))));
     }

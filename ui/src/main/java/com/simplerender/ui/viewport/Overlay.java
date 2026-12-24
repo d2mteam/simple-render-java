@@ -23,7 +23,8 @@ import javafx.scene.paint.Color;
 
 /**
  * What is drawn over the picture: icons for lights, emitters and empty objects, a box around the selected objects
- * with what belongs to them, the axis line during a move, rotation or scaling, and the rectangle while one is dragged to select something.
+ * with what belongs to them, the axis line during a move, rotation or scaling, and the rectangle while one is
+ * dragged to select something.
  *
  * <p>It uses the camera of the frame on screen, so everything stays glued to the picture.
  */

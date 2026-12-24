@@ -25,6 +25,9 @@ public final class SimpleRenderApp extends Application {
         // An exported picture is taken with the clock standing still, so that it is always the same.
         window.startAnimationWith(options.clip(), options.time(), options.engineConfig().exportFile() == null);
         window.show(stage, options.projectPath(), options.modelPath());
+        if (options.engineConfig().maxFrames() <= 0) { // somebody works with it
+            window.startAutosave(stage);
+        }
     }
 
     @Override
