@@ -76,10 +76,12 @@ Shading prepareShading(Surface s, vec3 toViewer) {
 
     float luminance = dot(s.baseColor, vec3(0.3, 0.6, 0.1));
     vec3 hue = luminance > 0.0 ? s.baseColor / luminance : vec3(1.0);
-    vec3 nonMetal = min(0.08 * s.specular * mix(vec3(1.0), hue, s.specularTint), 1.0);
+    float bending = (s.ior - 1.0) / (s.ior + 1.0);
+    vec3 nonMetal = min(2.0 * bending * bending * s.specular * mix(vec3(1.0), hue, s.specularTint), 1.0);
     m.f0 = mix(nonMetal, s.baseColor, s.metallic);
-    m.f90 = mix(min(4.0 * s.specular, 1.0), 1.0, s.metallic); // specular 0 switches reflections off completely
-    m.diffuseColor = s.baseColor * (1.0 - s.metallic);
+    // Specular 0 switches reflections off completely, and so does an index of refraction of 1.
+    m.f90 = mix(min(4.0 * s.specular, 1.0) * min(50.0 * bending * bending, 1.0), 1.0, s.metallic);
+    m.diffuseColor = s.baseColor * (1.0 - s.metallic) * (1.0 - s.transmission); // the rest goes through
     m.subsurface = s.subsurface;
     m.anisotropic = s.anisotropic;
 

@@ -56,8 +56,9 @@ public final class GltfModelImporter implements ModelImporter {
         GltfMaterialLoader materials = new GltfMaterialLoader(document);
         List<ImportedPrimitive> primitives = new ArrayList<>();
         for (FoundPrimitive primitive : found) {
+            float scale = Matrix4f.averageScale(primitive.transform());
             primitives.add(new ImportedPrimitive(
-                    primitive.name(), primitive.mesh(), materials.load(primitive.materialIndex()),
+                    primitive.name(), primitive.mesh(), materials.load(primitive.materialIndex(), scale),
                     primitive.transform()));
         }
         logger.info("Imported {} primitive(s) from {}", primitives.size(), path.getFileName());

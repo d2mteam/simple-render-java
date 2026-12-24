@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
  * <pre>
  *   ScenePass             environment + meshes ──► sceneTarget (HDR colour + depth)
  *   AmbientOcclusionPass  darker corners       ──► sceneTarget
+ *   ScenePass             what one sees through ─► sceneTarget
  *   ParticlePass          particles            ──► sceneTarget
  *   PostProcessPass       sceneTarget          ──► finalTarget (8 bit colour)
  *   EditOverlayPass       edges of a mesh      ──► finalTarget, while it is being edited
@@ -47,7 +48,7 @@ public final class Renderer implements AutoCloseable {
         context = GlContext.createOffscreen();
         try {
             resources = new GpuResourceCache();
-            scenePass = new ScenePass(resources, sceneShader);
+            scenePass = new ScenePass(resources, sceneShader, pool);
             ambientOcclusionPass = new AmbientOcclusionPass(pool);
             particlePass = new ParticlePass();
             postProcessPass = new PostProcessPass(pool);
@@ -65,6 +66,7 @@ public final class Renderer implements AutoCloseable {
         if (postProcessSettings.ssao) {
             ambientOcclusionPass.render(sceneTarget, scene.camera(), postProcessSettings);
         }
+        scenePass.renderSeeThrough(scene, sceneTarget); // after the occlusion, which must not darken glass
         particlePass.render(scene, sceneTarget);
         postProcessPass.render(sceneTarget, finalTarget, scene.camera(), postProcessSettings);
         editOverlayPass.render(scene.editOverlay(), scene.camera(), sceneTarget, finalTarget);

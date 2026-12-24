@@ -200,7 +200,8 @@ class GltfModelImporterTest {
         assertEquals(1, base.texCoord());
         assertEquals(new UvTransform(0.5f, 0.25f, 2, 3, 90), base.uvTransform());
 
-        assertEquals(0.25f, material.specular(), 0.01f); // reflects 2 %, like water
+        assertEquals(1.33f, material.ior()); // reflects 2 %, like water
+        assertEquals(0.5f, material.specular());
         assertEquals(new Vector3f(1, 0, 0), material.sheenColor());
         assertEquals(0.4f, material.sheenRoughness());
         // Only nodes can have textures for these.

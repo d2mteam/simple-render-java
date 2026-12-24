@@ -16,13 +16,13 @@ import java.awt.image.BufferedImage;
 import org.junit.jupiter.api.Test;
 
 class MaterialPresetsTest {
-    private static final int COLUMNS = 6;
+    private static final int COLUMNS = 7;
     private static final float SPACING = 1.15f;
 
     /** Every preset on a ball. The first image, in sunlight, is only to look at. */
     @Test
     void presetsDoNotReflectMoreLightThanTheyGet() {
-        Scene scene = new Scene(new Camera(new Vector3f(0, 0, 4.6f)));
+        Scene scene = new Scene(new Camera(new Vector3f(0, 0, 5.2f)));
         MaterialPreset[] presets = MaterialPreset.values();
         int rows = (presets.length + COLUMNS - 1) / COLUMNS;
         for (int i = 0; i < presets.length; i++) {

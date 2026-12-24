@@ -10,7 +10,7 @@ import org.lwjgl.opengl.GL11;
 
 /**
  * Darkens corners and gaps, where little light from the surroundings arrives. It works on the
- * finished scene with nothing but the depth image; the background stays as it is.
+ * opaque part of the scene with nothing but the depth image; the background stays as it is.
  */
 final class AmbientOcclusionPass implements AutoCloseable {
     private static final int DEPTH_UNIT = 7;

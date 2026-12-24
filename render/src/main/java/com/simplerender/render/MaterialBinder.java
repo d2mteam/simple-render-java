@@ -33,7 +33,13 @@ final class MaterialBinder {
     /** Whether the material can be drawn with {@code SIMPLE_MATERIAL} defined, see {@code material.glsl}. */
     static boolean isSimple(MaterialData material) {
         return material.subsurface() == 0.0f && material.anisotropic() == 0.0f && material.sheen() == 0.0f
-                && material.clearcoat() == 0.0f;
+                && material.clearcoat() == 0.0f && material.transmission() == 0.0f;
+    }
+
+    /** Whether light passes through a plain material, so that it shows what is behind it. */
+    static boolean isTransmissive(MaterialData material) {
+        boolean metal = material.metallic() >= 1.0f && material.texture(TextureMap.METALLIC).isEmpty();
+        return material.transmission() > 0.0f && !metal;
     }
 
     /** Call once after compiling a shader: tells it which texture unit each map is on. */
@@ -59,6 +65,8 @@ final class MaterialBinder {
         shader.setFloat("uSheenRoughness", material.sheenRoughness());
         shader.setFloat("uClearcoat", material.clearcoat());
         shader.setFloat("uClearcoatRoughness", material.clearcoatRoughness());
+        shader.setFloat("uTransmission", material.transmission());
+        shader.setFloat("uIor", material.ior());
         shader.setVec3("uEmission", material.emissiveColor().scale(material.emissiveStrength()));
         shader.setFloat("uNormalStrength", material.normalStrength());
         shader.setFloat("uOcclusionStrength", material.occlusionStrength());

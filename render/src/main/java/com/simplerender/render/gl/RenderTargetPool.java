@@ -15,8 +15,8 @@ public final class RenderTargetPool implements AutoCloseable {
     private final List<RenderTarget> available = new ArrayList<>(); // from the previous frame
 
     /**
-     * An image without depth, for the caller alone until {@link #endFrame}. It still holds some old
-     * picture. A width or height below 1 becomes 1.
+     * An image (with depth if the format says so), for the caller alone until {@link #endFrame}. It still
+     * holds some old picture. A width or height below 1 becomes 1.
      */
     public RenderTarget borrow(RenderTarget.Format format, int width, int height) {
         RenderTarget target = takeAvailable(format, Math.max(width, 1), Math.max(height, 1));

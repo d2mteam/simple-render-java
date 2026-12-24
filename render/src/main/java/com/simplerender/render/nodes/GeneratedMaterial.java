@@ -11,8 +11,10 @@ import java.util.List;
  *                  so two graphs that differ in numbers alone have equal sources and share one program
  * @param constants the numbers of the graph, to set as the vec4 array {@value ConstantPool#UNIFORM}
  * @param images    the images the shader samples: image {@code i} is {@code uImage<i>} on {@link #textureUnit}
+ * @param transmissive whether a BSDF that lets light through feeds the output; the source then defines
+ *                     {@code TRANSMISSION}
  */
-public record GeneratedMaterial(String source, float[] constants, List<ImageBinding> images) {
+public record GeneratedMaterial(String source, float[] constants, List<ImageBinding> images, boolean transmissive) {
     /** Graph images use units 0 to 6 and 11 to 30; 7 to 10 are for shadows and the environment, 31 for uploads. */
     public static final int MAX_IMAGES = 27;
     private static final int FIRST_HIGH_UNIT = 11;

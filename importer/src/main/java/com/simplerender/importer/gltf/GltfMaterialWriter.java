@@ -71,6 +71,7 @@ final class GltfMaterialWriter {
         json.addProperty("doubleSided", m.doubleSided());
         addAnisotropy(json, pbr, m);
         addSpecular(json, m);
+        addTransmission(json, m);
         if (m.sheen() > 0.0f) {
             JsonObject sheen = new JsonObject();
             sheen.add("sheenColorFactor", color(m.sheenColor().scale(m.sheen())));
@@ -123,7 +124,20 @@ final class GltfMaterialWriter {
         file.extend(json, "KHR_materials_anisotropy", anisotropy);
     }
 
-    /** glTF counts from the 4 % that most things reflect, which is 0.5 here. */
+    private void addTransmission(JsonObject json, MaterialData m) {
+        if (m.transmission() > 0.0f) {
+            JsonObject transmission = new JsonObject();
+            transmission.addProperty("transmissionFactor", unit(m.transmission()));
+            file.extend(json, "KHR_materials_transmission", transmission);
+        }
+        if (m.ior() != 1.5f) {
+            JsonObject ior = new JsonObject();
+            ior.addProperty("ior", m.ior());
+            file.extend(json, "KHR_materials_ior", ior);
+        }
+    }
+
+    /** glTF counts from what the index of refraction says, which is 0.5 here. */
     private void addSpecular(JsonObject json, MaterialData m) {
         if (m.specular() == 0.5f && m.specularTint() == 0.0f) {
             return;

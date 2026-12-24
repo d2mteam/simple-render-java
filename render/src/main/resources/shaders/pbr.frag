@@ -3,6 +3,9 @@
 #include "material.glsl"
 #include "lighting.glsl"
 #include "environment.glsl"
+#ifdef TRANSMISSION
+#include "transmission.glsl"
+#endif
 
 out vec4 fragColor; // linear HDR, premultiplied alpha; tone mapping happens in the post-process pass
 
@@ -13,6 +16,9 @@ void main() {
     vec3 specular = vec3(0.0);
     addLights(diffuse, specular, m, s.position, s.faceNormal);
     float mirror = addEnvironment(diffuse, specular, m, s.occlusion);
+#ifdef TRANSMISSION
+    diffuse += transmitted(s, m); // in place of the part of the diffuse light that goes through
+#endif
 
     // Glass keeps its highlights and reflections whatever its opacity; light it reflects does not pass through.
     float opacity = 1.0 - (1.0 - s.opacity) * (1.0 - mirror);

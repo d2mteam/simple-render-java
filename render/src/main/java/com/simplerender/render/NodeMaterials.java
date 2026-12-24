@@ -104,6 +104,11 @@ final class NodeMaterials implements AutoCloseable {
         return slot.program;
     }
 
+    /** Whether light can pass through the material, which has a graph. */
+    boolean isTransmissive(MaterialData material) {
+        return generated.get(material.nodes()).transmissive();
+    }
+
     /** Sets the numbers, the alpha mode and the images of the material. {@code program} must be in use. */
     void bind(ShaderProgram program, MaterialData material) {
         GeneratedMaterial graph = generated.get(material.nodes());

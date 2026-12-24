@@ -72,8 +72,10 @@ public enum NodeType {
                     number("Specular", 0.5f, 0, 1), number("Specular Tint", 0, 0, 1), number("Anisotropic", 0, 0, 1),
                     number("Anisotropic Rotation", 0, -180, 180), number("Sheen", 0, 0, 1),
                     number("Sheen Roughness", 0.5f, 0, 1), color("Sheen Tint", 1, 1, 1), number("Clearcoat", 0, 0, 1),
-                    number("Clearcoat Roughness", 0.03f, 0, 1), color("Emission Color", 1, 1, 1),
-                    number("Emission Strength", 0, 0, Float.POSITIVE_INFINITY), number("Occlusion", 1, 0, 1)),
+                    number("Clearcoat Roughness", 0.03f, 0, 1), number("Transmission", 0, 0, 1),
+                    number("IOR", 1.5f, 1, 3),
+                    color("Emission Color", 1, 1, 1), number("Emission Strength", 0, 0, Float.POSITIVE_INFINITY),
+                    number("Occlusion", 1, 0, 1)),
             List.of(out("BSDF", SHADER)), List.of()),
     /** A matt surface: Principled with this base colour, metallic 0 and roughness 1. */
     DIFFUSE_BSDF("Diffuse BSDF", NodeCategory.SHADER, 150, List.of(color("Color", 0.8f, 0.8f, 0.8f), implicit("Normal", NORMAL)),
@@ -81,6 +83,11 @@ public enum NodeType {
     /** A metal-like mirror: Principled with Color as base colour, metallic 1 and this roughness. */
     GLOSSY_BSDF("Glossy BSDF", NodeCategory.SHADER, 150,
             List.of(color("Color", 0.8f, 0.8f, 0.8f), number("Roughness", 0.5f, 0, 1), implicit("Normal", NORMAL)),
+            List.of(out("BSDF", SHADER)), List.of()),
+    /** Glass or a liquid: Principled with Color as base colour, metallic 0, transmission 1, this roughness and IOR. */
+    GLASS_BSDF("Glass BSDF", NodeCategory.SHADER, 150,
+            List.of(color("Color", 1, 1, 1), number("Roughness", 0, 0, 1), number("IOR", 1.5f, 1, 3),
+                    implicit("Normal", NORMAL)),
             List.of(out("BSDF", SHADER)), List.of()),
     /** Only light: a black, fully rough surface that gives off Color × Strength. */
     EMISSION("Emission", NodeCategory.SHADER, 150, List.of(color("Color", 1, 1, 1), number("Strength", 1, 0, Float.POSITIVE_INFINITY)),

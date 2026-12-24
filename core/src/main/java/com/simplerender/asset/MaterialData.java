@@ -20,8 +20,8 @@ import java.util.function.Consumer;
  *                            {@link AlphaMode#BLEND}
  * @param metallic            0 = plastic, wood, stone...; 1 = bare metal
  * @param roughness           0 = mirror, 1 = matt
- * @param specular            how much a non-metal reflects seen from straight above: 0 = nothing, 0.5 = 4 % as
- *                            plastic and most other things do, 1 = 8 %
+ * @param specular            how much a non-metal reflects seen from straight above: 0 = nothing, 0.5 = as much as
+ *                            its {@code ior} says (4 % for 1.5, as plastic and most other things), 1 = twice that
  * @param specularTint        non-metals: 0 = white reflections, 1 = in the hue of the base colour, like silk
  * @param subsurface          0 = hard, 1 = light spreads under the surface and softens the shading: wax, skin
  * @param anisotropic         0 = round highlights, 1 = long ones, as on brushed metal and satin
@@ -31,6 +31,10 @@ import java.util.function.Consumer;
  * @param sheenRoughness      0.1 = only a thin edge glows, 1 = nearly all of the surface
  * @param clearcoat           0 to 1: a clear layer on top, like lacquer; the normal map does not bend it
  * @param clearcoatRoughness  0 = mirror, 1 = matt, for the clear layer
+ * @param transmission        0 = light that enters a non-metal is scattered back out, 1 = it passes through and is
+ *                            bent, as in glass and water; the base colour then tints it
+ * @param ior                 index of refraction of a non-metal, for how much light is reflected and bent: 1 = not at
+ *                            all, 1.33 = water, 1.5 = glass and plastic, 2.42 = diamond
  * @param emissiveStrength    brightness of the light the surface gives off itself
  * @param normalStrength      how strongly the normal map bends the surface, 1 = as authored
  * @param occlusionStrength   0 = ignore the occlusion map, 1 = full effect
@@ -56,6 +60,8 @@ public record MaterialData(
         float sheenRoughness,
         float clearcoat,
         float clearcoatRoughness,
+        float transmission,
+        float ior,
         Vector3f emissiveColor,
         float emissiveStrength,
         float normalStrength,
@@ -69,7 +75,7 @@ public record MaterialData(
     /** Plain light grey, half rough, not metallic, no textures. */
     public static final MaterialData DEFAULT = new MaterialData(
             new Vector3f(0.8f, 0.8f, 0.8f), 1.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f,
-            0.0f, Vector3f.ONE, 0.5f, 0.0f, 0.03f, Vector3f.ONE, 0.0f, 1.0f, 1.0f,
+            0.0f, Vector3f.ONE, 0.5f, 0.0f, 0.03f, 0.0f, 1.5f, Vector3f.ONE, 0.0f, 1.0f, 1.0f,
             AlphaMode.OPAQUE, 0.5f, true, Map.of(), null);
 
     /** How the material's opacity is used (same meaning as glTF {@code alphaMode}). */
@@ -109,8 +115,9 @@ public record MaterialData(
         return new MaterialData(draft.baseColor, draft.opacity, draft.metallic, draft.roughness, draft.specular,
                 draft.specularTint, draft.subsurface, draft.anisotropic, draft.anisotropicRotation, draft.sheen,
                 draft.sheenColor, draft.sheenRoughness, draft.clearcoat, draft.clearcoatRoughness,
-                draft.emissiveColor, draft.emissiveStrength, draft.normalStrength, draft.occlusionStrength,
-                draft.alphaMode, draft.alphaCutoff, draft.doubleSided, draft.textures, draft.nodes);
+                draft.transmission, draft.ior, draft.emissiveColor, draft.emissiveStrength, draft.normalStrength,
+                draft.occlusionStrength, draft.alphaMode, draft.alphaCutoff, draft.doubleSided, draft.textures,
+                draft.nodes);
     }
 
     /** Copy with one texture replaced, or removed if {@code slot} is {@code null}. */
@@ -140,6 +147,8 @@ public record MaterialData(
         public float sheenRoughness;
         public float clearcoat;
         public float clearcoatRoughness;
+        public float transmission;
+        public float ior;
         public Vector3f emissiveColor;
         public float emissiveStrength;
         public float normalStrength;
@@ -165,6 +174,8 @@ public record MaterialData(
             sheenRoughness = m.sheenRoughness;
             clearcoat = m.clearcoat;
             clearcoatRoughness = m.clearcoatRoughness;
+            transmission = m.transmission;
+            ior = m.ior;
             emissiveColor = m.emissiveColor;
             emissiveStrength = m.emissiveStrength;
             normalStrength = m.normalStrength;

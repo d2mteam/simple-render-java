@@ -86,6 +86,8 @@ public final class MaterialNodes {
                     .withInput("Sheen Tint", rgb(material.sheenColor()))
                     .withInput("Clearcoat", scalar(material.clearcoat()))
                     .withInput("Clearcoat Roughness", scalar(material.clearcoatRoughness()))
+                    .withInput("Transmission", scalar(material.transmission()))
+                    .withInput("IOR", scalar(material.ior()))
                     .withInput("Alpha", scalar(material.opacity()))
                     .withInput("Emission Color", rgb(material.emissiveColor()))
                     .withInput("Emission Strength", scalar(material.emissiveStrength())));

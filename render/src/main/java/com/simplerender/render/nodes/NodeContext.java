@@ -69,9 +69,13 @@ final class NodeContext {
      * then leaves out everything that is multiplied by it.
      */
     String inOrZero(String input) {
-        boolean zero = graph.linkInto(node.id(), input).isEmpty()
+        return isZero(input) ? "0.0" : in(input);
+    }
+
+    /** Whether the input is the number 0 and has no link. */
+    boolean isZero(String input) {
+        return graph.linkInto(node.id(), input).isEmpty()
                 && node.input(input) instanceof NodeValue.Scalar number && number.value() == 0.0f;
-        return zero ? "0.0" : in(input);
     }
 
     /** Declares the variable of an output with its value, and returns the variable's name. */

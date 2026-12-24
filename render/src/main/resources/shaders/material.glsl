@@ -1,8 +1,8 @@
 // Reads the material of the current fragment. Include this in a fragment shader that is used
 // with mesh.vert; the uniforms are set by MaterialBinder.
 //
-// With SIMPLE_MATERIAL defined, the material has no subsurface, anisotropic, sheen and clearcoat. The
-// compiler then leaves out everything that is only there for them, which makes the shader a lot faster.
+// With SIMPLE_MATERIAL defined, the material has no subsurface, anisotropic, sheen, clearcoat and transmission.
+// The compiler then leaves out everything that is only there for them, which makes the shader a lot faster.
 
 #include "surface.glsl"
 
@@ -36,6 +36,8 @@ uniform vec3 uSheen; // colour * strength
 uniform float uSheenRoughness;
 uniform float uClearcoat;
 uniform float uClearcoatRoughness;
+uniform float uTransmission;
+uniform float uIor;
 uniform vec3 uEmission; // colour * strength
 uniform float uNormalStrength;
 uniform float uOcclusionStrength;
@@ -124,15 +126,18 @@ Surface readSurface() {
     s.anisotropic = 0.0;
     s.sheen = vec3(0.0);
     s.clearcoat = 0.0;
+    s.transmission = 0.0;
 #else
     s.subsurface = uSubsurface;
     s.anisotropic = uAnisotropic;
     s.sheen = uSheen;
     s.clearcoat = uClearcoat;
+    s.transmission = uTransmission;
 #endif
     s.tangent = tangentAt(uAnisotropicRotation);
     s.sheenRoughness = uSheenRoughness;
     s.clearcoatRoughness = uClearcoatRoughness;
+    s.ior = uIor;
     s.occlusion = mix(1.0, sampleChannel(uMap[MAP_OCCLUSION], MAP_OCCLUSION), uOcclusionStrength);
     s.emission = uEmission * sampleMap(uMap[MAP_EMISSIVE], MAP_EMISSIVE).rgb;
 

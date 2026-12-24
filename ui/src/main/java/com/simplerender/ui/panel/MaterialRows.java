@@ -94,6 +94,10 @@ final class MaterialRows {
                 .showIf(MaterialRows::plain);
         material.slider("Specular tint", 0, 1, MaterialData::specularTint,
                 (m, v) -> m.with(d -> d.specularTint = (float) v)).showIf(MaterialRows::plain);
+        material.slider("Transmission", 0, 1, MaterialData::transmission,
+                (m, v) -> m.with(d -> d.transmission = (float) v)).showIf(MaterialRows::plain);
+        material.number("IOR", 0.005, 1, 3, 3, MaterialData::ior, (m, v) -> m.with(d -> d.ior = (float) v))
+                .showIf(MaterialRows::plain);
         material.slider("Subsurface", 0, 1, MaterialData::subsurface, (m, v) -> m.with(d -> d.subsurface = (float) v))
                 .showIf(MaterialRows::plain);
         material.slider("Anisotropic", 0, 1, MaterialData::anisotropic,

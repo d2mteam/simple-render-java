@@ -145,7 +145,8 @@ final class ShadowMaps implements AutoCloseable {
             program.setVec3("uNodeCameraPosition", eye);
         });
         for (MeshItem item : scene.meshes()) {
-            if (item.material().alphaMode() == alphaMode && culler.isVisible(item.mesh(), item.modelMatrix())) {
+            if (item.material().alphaMode() == alphaMode && !letsLightThrough(item)
+                    && culler.isVisible(item.mesh(), item.modelMatrix())) {
                 ShaderProgram program = shader;
                 if (alphaMode == AlphaMode.MASK) {
                     ShaderProgram nodeProgram = nodeMaterials.program(item.material());
@@ -161,6 +162,12 @@ final class ShadowMaps implements AutoCloseable {
                 resources.mesh(item.mesh()).draw();
             }
         }
+    }
+
+    /** Glass lets nearly all of the light through: a solid shadow would be much too dark, so it casts none. */
+    private boolean letsLightThrough(MeshItem item) {
+        return item.material().nodes() == null ? MaterialBinder.isTransmissive(item.material())
+                : nodeMaterials.isTransmissive(item.material());
     }
 
     @Override

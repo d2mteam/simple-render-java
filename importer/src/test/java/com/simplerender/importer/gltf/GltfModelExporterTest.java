@@ -98,6 +98,23 @@ class GltfModelExporterTest {
         assertEquals(material.anisotropicRotation(), standard.anisotropicRotation(), 1e-3f);
     }
 
+    @Test
+    void transmissionAndIorAreStandardGltf() throws Exception {
+        Path file = dir.resolve("water.glb");
+        MaterialData water = MaterialPreset.WATER.material().with(m -> m.transmission = 0.75f);
+        GltfModelExporter.export(List.of(SceneObject.mesh("Water", PrimitiveSplines.vase().toMeshData(), water,
+                null)), file);
+        // Without the extras, only what glTF itself holds is read.
+        String text = new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1)
+                .replace("\"simpleRender\"", "\"otherProgram\"");
+        Files.write(file, text.getBytes(StandardCharsets.ISO_8859_1));
+
+        MaterialData opened = material(new ModelImporters().load(file).getFirst());
+        assertEquals(0.75f, opened.transmission());
+        assertEquals(water.ior(), opened.ior(), 1e-6f);
+        assertEquals(water.specular(), opened.specular(), 1e-3f);
+    }
+
     private static MeshData mesh(SceneObject object) {
         return ((ObjectContent.Mesh) object.content()).mesh();
     }

@@ -31,6 +31,9 @@ public enum MaterialPreset {
     CAR_PAINT(Group.OTHER),
     LACQUERED_WOOD(Group.OTHER),
     GLASS(Group.OTHER),
+    FROSTED_GLASS(Group.OTHER),
+    WATER(Group.OTHER),
+    DIAMOND(Group.OTHER),
     WAX(Group.OTHER);
 
     /** Groups for a menu. */
@@ -110,10 +113,10 @@ public enum MaterialPreset {
                 d.colorA = new Vector3f(0.13f, 0.048f, 0.018f);
                 d.colorB = new Vector3f(0.30f, 0.135f, 0.055f);
             }), 1, 6, true, 0.0f)); // stretched into grain
-            case GLASS -> surface(0.02f, 0.05f, 0.04f, 0.02f).with(m -> {
-                m.alphaMode = MaterialData.AlphaMode.BLEND;
-                m.opacity = 0.15f;
-            });
+            case GLASS -> clear(0.96f, 0.98f, 0.97f, 0.0f, 1.5f);
+            case FROSTED_GLASS -> clear(0.96f, 0.98f, 0.97f, 0.35f, 1.5f);
+            case WATER -> clear(0.85f, 0.95f, 0.97f, 0.0f, 1.333f);
+            case DIAMOND -> clear(0.98f, 0.98f, 0.98f, 0.0f, 2.42f);
             case WAX -> surface(0.80f, 0.52f, 0.22f, 0.45f).with(m -> m.subsurface = 1.0f);
         };
     }
@@ -122,6 +125,14 @@ public enum MaterialPreset {
         return MaterialData.DEFAULT.with(m -> {
             m.baseColor = new Vector3f(red, green, blue);
             m.roughness = roughness;
+        });
+    }
+
+    /** Something that light goes through, tinted by its colour. */
+    private static MaterialData clear(float red, float green, float blue, float roughness, float ior) {
+        return surface(red, green, blue, roughness).with(m -> {
+            m.transmission = 1.0f;
+            m.ior = ior;
         });
     }
 

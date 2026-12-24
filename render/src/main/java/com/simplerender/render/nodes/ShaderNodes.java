@@ -26,6 +26,8 @@ final class ShaderNodes {
                 c.line("%s.sheenRoughness = clamp(%s, 0.0, 1.0);", s, c.in("Sheen Roughness"));
                 c.line("%s.clearcoat = clamp(%s, 0.0, 1.0);", s, c.inOrZero("Clearcoat"));
                 c.line("%s.clearcoatRoughness = clamp(%s, 0.0, 1.0);", s, c.in("Clearcoat Roughness"));
+                c.line("%s.transmission = clamp(%s, 0.0, 1.0);", s, c.inOrZero("Transmission"));
+                c.line("%s.ior = max(%s, 1.0);", s, c.in("IOR"));
                 c.line("%s.emission = %s * %s;", s, c.in("Emission Color"), c.in("Emission Strength"));
                 c.line("%s.occlusion = clamp(%s, 0.0, 1.0);", s, c.in("Occlusion"));
             }
@@ -39,6 +41,14 @@ final class ShaderNodes {
                 c.line("%s.baseColor = %s;", s, c.in("Color"));
                 c.line("%s.metallic = 1.0;", s);
                 c.line("%s.roughness = clamp(%s, 0.0, 1.0);", s, c.in("Roughness"));
+                c.line("%s.normal = nodeNormalize(%s);", s, c.in("Normal"));
+            }
+            case GLASS_BSDF -> {
+                String s = c.out("BSDF", "blackSurface()");
+                c.line("%s.baseColor = %s;", s, c.in("Color"));
+                c.line("%s.roughness = clamp(%s, 0.0, 1.0);", s, c.in("Roughness"));
+                c.line("%s.transmission = 1.0;", s);
+                c.line("%s.ior = max(%s, 1.0);", s, c.in("IOR"));
                 c.line("%s.normal = nodeNormalize(%s);", s, c.in("Normal"));
             }
             case EMISSION -> {

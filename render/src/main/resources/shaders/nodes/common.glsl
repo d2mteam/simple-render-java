@@ -36,6 +36,8 @@ Surface blackSurface() {
     s.sheenRoughness = 0.5;
     s.clearcoat = 0.0;
     s.clearcoatRoughness = 0.03;
+    s.transmission = 0.0;
+    s.ior = 1.5;
     s.occlusion = 1.0;
     s.emission = vec3(0.0);
     return s;
@@ -58,6 +60,8 @@ Surface mixSurface(Surface a, Surface b, float t) {
     s.sheenRoughness = mix(a.sheenRoughness, b.sheenRoughness, t);
     s.clearcoat = mix(a.clearcoat, b.clearcoat, t);
     s.clearcoatRoughness = mix(a.clearcoatRoughness, b.clearcoatRoughness, t);
+    s.transmission = mix(a.transmission, b.transmission, t);
+    s.ior = mix(a.ior, b.ior, t);
     s.occlusion = mix(a.occlusion, b.occlusion, t);
     s.emission = mix(a.emission, b.emission, t);
     return s;

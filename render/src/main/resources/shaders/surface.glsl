@@ -27,6 +27,8 @@ struct Surface {
     float sheenRoughness;
     float clearcoat;
     float clearcoatRoughness;
+    float transmission;
+    float ior;
     float occlusion; // 1 = open, 0 = fully occluded
     vec3 emission;
 };

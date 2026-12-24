@@ -49,6 +49,12 @@ public final class ShaderLibrary {
                 "#define SIMPLE_MATERIAL\n" + readFile("material.glsl"));
     }
 
+    /** A scene shader for transmissive materials, which also shows what is behind them. */
+    static ShaderProgram loadGlassSceneShader(String name) {
+        return load("mesh.vert", resolveSceneShader(name) + ".frag",
+                "#define TRANSMISSION\n" + readFile("material.glsl"));
+    }
+
     /** A program that runs {@code fragmentFile} for every pixel of a full-screen quad. */
     static ShaderProgram loadScreenShader(String fragmentFile) {
         return load("screen.vert", fragmentFile);

@@ -24,12 +24,24 @@ public final class RenderTarget implements AutoCloseable {
         /** 16 bit floats, not limited to 1. */
         HDR(GL30.GL_RGBA16F),
         /** Two 16 bit floats. */
-        RG16F(GL30.GL_RG16F);
+        RG16F(GL30.GL_RG16F),
+        /** {@link #HDR} with a depth image. */
+        HDR_DEPTH(GL30.GL_RGBA16F, true, false),
+        /** {@link #HDR_DEPTH} with mipmaps of the colour image, see {@link #generateMipmaps}. */
+        HDR_DEPTH_MIPMAPS(GL30.GL_RGBA16F, true, true);
 
         private final int glFormat;
+        private final boolean depth;
+        private final boolean mipmaps;
 
         Format(int glFormat) {
+            this(glFormat, false, false);
+        }
+
+        Format(int glFormat, boolean depth, boolean mipmaps) {
             this.glFormat = glFormat;
+            this.depth = depth;
+            this.mipmaps = mipmaps;
         }
     }
 
@@ -41,20 +53,25 @@ public final class RenderTarget implements AutoCloseable {
     private final int colorTexture;
     private final int depthTexture; // 0 when the target has no depth
 
-    private RenderTarget(int width, int height, Format format, boolean withDepth) {
+    private RenderTarget(int width, int height, Format format) {
+        boolean withDepth = format.depth;
         this.width = width;
         this.height = height;
         this.format = format;
         colorTexture = createTexture(format.glFormat, GL11.GL_RGBA, GL11.GL_FLOAT);
         depthTexture = withDepth
                 ? createTexture(GL30.GL_DEPTH24_STENCIL8, GL30.GL_DEPTH_STENCIL, GL30.GL_UNSIGNED_INT_24_8) : 0;
+        if (format.mipmaps) {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, colorTexture);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR_MIPMAP_LINEAR);
+        }
         framebuffer = createFramebuffer(depthTexture);
         framebufferWithoutDepth = withDepth ? createFramebuffer(0) : framebuffer;
     }
 
     /** HDR colour (16 bit float, not limited to 0..1) + depth, for drawing 3D geometry. */
     public static RenderTarget hdrWithDepth(int width, int height) {
-        return new RenderTarget(width, height, Format.HDR, true);
+        return new RenderTarget(width, height, Format.HDR_DEPTH);
     }
 
     /** 8 bit colour only, for the finished image. */
@@ -64,7 +81,7 @@ public final class RenderTarget implements AutoCloseable {
 
     /** A colour image without depth. */
     public static RenderTarget colorOnly(Format format, int width, int height) {
-        return new RenderTarget(width, height, format, false);
+        return new RenderTarget(width, height, format);
     }
 
     /** Makes this the target of draw calls and sets the viewport to cover it. */
@@ -80,6 +97,20 @@ public final class RenderTarget implements AutoCloseable {
     public void bindWithoutDepth() {
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebufferWithoutDepth);
         GL11.glViewport(0, 0, width, height);
+    }
+
+    /** Copies the colour and depth images of a target of the same size, which also has both. */
+    public void copyFrom(RenderTarget source) {
+        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, source.framebuffer);
+        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer);
+        GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
+    }
+
+    /** Makes the mipmaps from the colour image, which stays bound to the unit. */
+    public void generateMipmaps(int unit) {
+        bindColorTexture(unit);
+        GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
     }
 
     public void bindColorTexture(int unit) {

@@ -2,6 +2,7 @@ package com.simplerender.render.nodes;
 
 import com.simplerender.asset.node.NodeGraph;
 import com.simplerender.asset.node.NodeSocket;
+import com.simplerender.asset.node.NodeType;
 import com.simplerender.asset.node.ShaderNode;
 import java.util.HashSet;
 import java.util.Optional;
@@ -43,6 +44,7 @@ public final class NodeShaderGenerator {
     private final NodeContext context;
     private final NodeGraph graph;
     private final Set<Long> written = new HashSet<>();
+    private boolean transmissive;
 
     private NodeShaderGenerator(NodeGraph graph) {
         this.graph = graph;
@@ -63,7 +65,8 @@ public final class NodeShaderGenerator {
             result = context.in("Surface");
         }
 
-        StringBuilder source = new StringBuilder("#include \"nodes/common.glsl\"\n");
+        StringBuilder source = new StringBuilder(transmissive ? "#define TRANSMISSION\n" : "");
+        source.append("#include \"nodes/common.glsl\"\n");
         context.libraries().forEach(library -> source.append("#include \"").append(library).append("\"\n"));
         if (context.constants().slots() > 0) {
             source.append("uniform vec4 ").append(ConstantPool.UNIFORM).append('[')
@@ -74,7 +77,8 @@ public final class NodeShaderGenerator {
         }
         source.append("\nSurface evalSurface() {\n    initGeometry();\n").append(context.code())
                 .append("    return ").append(result).append(";\n}\n").append(TAIL);
-        return new GeneratedMaterial(source.toString(), context.constants().values(), context.images());
+        return new GeneratedMaterial(source.toString(), context.constants().values(), context.images(),
+                transmissive);
     }
 
     /** Writes the nodes this one reads, then this one. */
@@ -86,6 +90,8 @@ public final class NodeShaderGenerator {
             graph.linkInto(node.id(), input.name()).flatMap(link -> graph.node(link.fromNode())).ifPresent(this::write);
         }
         context.begin(node);
+        transmissive |= node.type() == NodeType.GLASS_BSDF
+                || node.type() == NodeType.PRINCIPLED_BSDF && !context.isZero("Transmission");
         switch (node.type().category()) {
             case INPUT -> InputNodes.write(context);
             case SHADER -> ShaderNodes.write(context);

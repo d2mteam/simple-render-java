@@ -46,6 +46,11 @@ final class IdleCache<K, V> implements AutoCloseable {
     }
 
     V get(K key) {
+        return get(key, create);
+    }
+
+    /** As {@link #get(Object)}, but a missing value is made by {@code create} instead. */
+    V get(K key, Function<K, V> create) {
         Entry<V> entry = entries.get(key);
         if (entry == null) {
             V value = create.apply(key);

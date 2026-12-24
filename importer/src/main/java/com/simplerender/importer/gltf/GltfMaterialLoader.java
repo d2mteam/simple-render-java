@@ -27,24 +27,34 @@ import org.slf4j.LoggerFactory;
 final class GltfMaterialLoader {
     private static final Logger logger = LoggerFactory.getLogger(GltfMaterialLoader.class);
 
+    /** @param scale of the node, for a material with a volume, whose thickness grows with it; else 1 */
+    private record MaterialKey(int index, float scale) {
+    }
+
     private record ImageKey(int imageIndex, TextureColorSpace colorSpace) {
     }
 
     private final GltfDocument document;
-    private final Map<Integer, MaterialData> materials = new HashMap<>();
+    private final Map<MaterialKey, MaterialData> materials = new HashMap<>();
     private final Map<ImageKey, TextureData> images = new HashMap<>();
 
     GltfMaterialLoader(GltfDocument document) {
         this.document = document;
     }
 
-    /** The material at {@code index}; if there is none, the default material of the glTF specification. */
-    MaterialData load(int index) {
-        return materials.computeIfAbsent(index, this::read);
+    /**
+     * The material at {@code index}; if there is none, the default material of the glTF specification.
+     *
+     * @param scale how much the node enlarges the mesh that has the material
+     */
+    MaterialData load(int index, float scale) {
+        JsonObject material = document.object("materials", index);
+        boolean volume = material != null && extension(material, "KHR_materials_volume") != null;
+        return materials.computeIfAbsent(new MaterialKey(index, volume ? scale : 1.0f), this::read);
     }
 
-    private MaterialData read(int index) {
-        JsonObject found = document.object("materials", index);
+    private MaterialData read(MaterialKey key) {
+        JsonObject found = document.object("materials", key.index());
         // Without a material: white, fully metallic and rough, as every property has its default.
         JsonObject material = found != null ? found : new JsonObject();
         MaterialData saved = savedHere(material);
@@ -95,7 +105,7 @@ final class GltfMaterialLoader {
             });
             return result.withTexture(TextureMap.EMISSIVE, baseColorTexture).withTexture(TextureMap.BASE_COLOR, null);
         }
-        return withPrincipledExtensions(result, material);
+        return withPrincipledExtensions(result, material, key.scale());
     }
 
     /** The complete material, if this editor has saved it, or {@code null}. */
@@ -123,19 +133,25 @@ final class GltfMaterialLoader {
      * Adds the values of the extensions that a principled material has as well. It has no textures for them,
      * but its nodes can, so a material with such textures gets nodes.
      */
-    private MaterialData withPrincipledExtensions(MaterialData basic, JsonObject material) {
+    private MaterialData withPrincipledExtensions(MaterialData basic, JsonObject material, float scale) {
         JsonObject specular = extensionOrEmpty(material, "KHR_materials_specular");
         JsonObject sheen = extensionOrEmpty(material, "KHR_materials_sheen");
         JsonObject clearcoat = extensionOrEmpty(material, "KHR_materials_clearcoat");
         JsonObject anisotropy = extensionOrEmpty(material, "KHR_materials_anisotropy");
+        JsonObject transmission = extensionOrEmpty(material, "KHR_materials_transmission");
         float ior = floats(extensionOrEmpty(material, "KHR_materials_ior"), "ior", 1.5f)[0];
         float[] specularColor = floats(specular, "specularColorFactor", 1, 1, 1);
         float[] sheenColor = floats(sheen, "sheenColorFactor", 0, 0, 0);
 
         MaterialData values = basic.with(m -> {
-            float reflectance = (ior - 1) / (ior + 1) * (ior - 1) / (ior + 1) * floats(specular, "specularFactor", 1)[0]
-                    * (0.2126f * specularColor[0] + 0.7152f * specularColor[1] + 0.0722f * specularColor[2]);
-            m.specular = Math.min(reflectance / 0.08f, 1.0f);
+            // 0 is a special value of glTF that nothing here can show; 1.5 is what most things have.
+            m.ior = ior >= 1.0f ? ior : 1.5f;
+            float brightness = 0.2126f * specularColor[0] + 0.7152f * specularColor[1] + 0.0722f * specularColor[2];
+            m.specular = Math.min(floats(specular, "specularFactor", 1)[0] * brightness / 2, 1.0f);
+            m.transmission = Math.clamp(floats(transmission, "transmissionFactor", 0)[0], 0.0f, 1.0f);
+            if (m.transmission > 0.0f) {
+                m.baseColor = attenuated(m.baseColor, extensionOrEmpty(material, "KHR_materials_volume"), scale);
+            }
             m.sheen = sheenColor[0] + sheenColor[1] + sheenColor[2] > 0.0f ? 1.0f : 0.0f;
             if (m.sheen > 0.0f) {
                 m.sheenColor = new Vector3f(sheenColor[0], sheenColor[1], sheenColor[2]);
@@ -163,6 +179,10 @@ final class GltfMaterialLoader {
             TextureSlot roughness = texture(clearcoat, "clearcoatRoughnessTexture", TextureColorSpace.LINEAR);
             textures.put("Clearcoat Roughness", channel(roughness, TextureSlot.Channel.GREEN));
         }
+        if (values.transmission() > 0.0f) {
+            textures.put("Transmission", channel(
+                    texture(transmission, "transmissionTexture", TextureColorSpace.LINEAR), TextureSlot.Channel.RED));
+        }
         if (values.anisotropic() > 0.0f) {
             TextureSlot directions = texture(anisotropy, "anisotropyTexture", TextureColorSpace.LINEAR);
             textures.put("Anisotropic", channel(directions, TextureSlot.Channel.BLUE));
@@ -170,6 +190,30 @@ final class GltfMaterialLoader {
         }
         textures.values().removeIf(Objects::isNull);
         return textures.isEmpty() ? values : values.with(m -> m.nodes = MaterialNodes.fromMaterial(values, textures));
+    }
+
+    /**
+     * A {@code KHR_materials_volume} colours light on its way through the object. Here the base colour does that,
+     * as if all light went equally far: the thickness of the volume, on average if a texture gives it.
+     */
+    private Vector3f attenuated(Vector3f color, JsonObject volume, float scale) {
+        float distance = floats(volume, "attenuationDistance", Float.POSITIVE_INFINITY)[0];
+        TextureSlot thickness = texture(volume, "thicknessTexture", TextureColorSpace.LINEAR);
+        float length = floats(volume, "thicknessFactor", 0)[0] * (thickness == null ? 1.0f : meanGreen(thickness));
+        float times = distance > 0.0f ? length * scale / distance : 0.0f; // the distance is in the scene
+        float[] tint = floats(volume, "attenuationColor", 1, 1, 1);
+        return new Vector3f(color.x() * (float) Math.pow(tint[0], times), color.y() * (float) Math.pow(tint[1], times),
+                color.z() * (float) Math.pow(tint[2], times));
+    }
+
+    /** The average of the green channel, 0 to 1. */
+    private static float meanGreen(TextureSlot slot) {
+        byte[] pixels = slot.texture().rgba();
+        long sum = 0;
+        for (int i = 1; i < pixels.length; i += 4) {
+            sum += pixels[i] & 0xFF;
+        }
+        return sum / (255.0f * (pixels.length / 4));
     }
 
     /**
