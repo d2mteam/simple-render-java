@@ -142,7 +142,8 @@ public final class Renderer implements AutoCloseable {
 
     private void readBack(FrameListener output) {
         int size = finalTarget.width() * finalTarget.height() * 4;
-        if (readbackBuffer == null || readbackBuffer.capacity() < size) {
+        // The one for a large picture is not kept for the view.
+        if (readbackBuffer == null || readbackBuffer.capacity() < size || readbackBuffer.capacity() / 4 > size) {
             readbackBuffer = BufferUtils.createByteBuffer(size);
         }
         readbackBuffer.clear().limit(size);

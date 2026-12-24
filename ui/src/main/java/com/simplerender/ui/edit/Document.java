@@ -33,8 +33,8 @@ import java.util.regex.Pattern;
  */
 public final class Document {
     private static final int MAX_UNDO_STEPS = 100;
-    /** Old versions of large meshes may take this much memory; it limits the number of steps further. */
-    private static final long MAX_UNDO_BYTES = 512L << 20;
+    /** Old versions of large meshes may take a quarter of the memory; it limits the number of steps further. */
+    private static final long MAX_UNDO_BYTES = Runtime.getRuntime().maxMemory() / 4;
     private static final Pattern NUMBERED_NAME = Pattern.compile("(.*?) (\\d+)");
 
     private final Scene scene;

@@ -43,6 +43,8 @@ import org.slf4j.LoggerFactory;
 public final class Engine {
     /** Largest width and height that {@link #capture} accepts; more than this is not safe on every GPU. */
     public static final int MAX_CAPTURE_SIZE = 8192;
+    /** The most pixels that it accepts, twice as many as in 4K: many graphics chips use the computer's own memory. */
+    public static final int MAX_CAPTURE_PIXELS = 1 << 24;
     /** Size of the picture that {@link EngineConfig#exportFile()} asks for. */
     public static final int EXPORT_WIDTH = 1920;
     public static final int EXPORT_HEIGHT = 1080;
@@ -143,7 +145,9 @@ public final class Engine {
      * <p>The future completes on the render thread, so continue slow work (saving the picture)
      * with one of its {@code ...Async} methods. It fails if the engine is not running.
      *
-     * @param width  1 to {@value #MAX_CAPTURE_SIZE} pixels, like {@code height}
+     * @param width  1 to {@value #MAX_CAPTURE_SIZE} pixels, like {@code height}; both together at most
+     *               {@value #MAX_CAPTURE_PIXELS}
+     * @throws IllegalArgumentException if the picture is too large, see {@link #checkPictureSize}
      */
     public CompletableFuture<CapturedImage> capture(int width, int height) {
         checkPictureSize(width, height);
@@ -183,6 +187,10 @@ public final class Engine {
     public static void checkPictureSize(int width, int height) {
         if (Math.min(width, height) < 1 || Math.max(width, height) > MAX_CAPTURE_SIZE) {
             throw new IllegalArgumentException("Picture size " + width + " x " + height + " is not possible");
+        }
+        if ((long) width * height > MAX_CAPTURE_PIXELS) {
+            throw new IllegalArgumentException(width + " x " + height + " are too many pixels; 5461 x 3072 or 4096 x "
+                    + "4096 are the most");
         }
     }
 

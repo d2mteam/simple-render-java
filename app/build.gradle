@@ -2,8 +2,17 @@ plugins {
     id 'application'
 }
 
+// The most memory for Java objects: enough for large models and for path tracing in 4K, and little enough that the
+// rest of the computer stays usable. More of it: ./gradlew run -Pheap=4g
+def heap = findProperty('heap') ?: '2g'
+
 application {
     mainClass = 'com.simplerender.app.Main'
+    applicationDefaultJvmArgs = ["-Xmx$heap"]
+}
+
+tasks.withType(JavaExec).configureEach {
+    maxHeapSize = heap // also for the task that IntelliJ makes to run a class
 }
 
 dependencies {

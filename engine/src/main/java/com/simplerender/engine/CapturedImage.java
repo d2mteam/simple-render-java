@@ -1,6 +1,9 @@
 package com.simplerender.engine;
 
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
+import java.awt.image.DirectColorModel;
+import java.awt.image.Raster;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -26,8 +29,11 @@ public record CapturedImage(int width, int height, int[] rgb) {
 
     /** Writes a PNG file. Slow for large pictures, so don't call it on the render or UI thread. */
     public void savePng(Path file) throws IOException {
-        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB); // drops the alpha byte
-        image.setRGB(0, 0, width, height, rgb, 0, width);
+        // An image around the same numbers, because a copy of a large one takes much memory. It ignores the alpha byte.
+        int[] masks = { 0xFF0000, 0xFF00, 0xFF };
+        BufferedImage image = new BufferedImage(new DirectColorModel(24, masks[0], masks[1], masks[2]),
+                Raster.createPackedRaster(new DataBufferInt(rgb, rgb.length), width, height, width, masks, null),
+                false, null);
         if (!ImageIO.write(image, "png", file.toFile())) {
             throw new IOException("Could not write " + file);
         }
